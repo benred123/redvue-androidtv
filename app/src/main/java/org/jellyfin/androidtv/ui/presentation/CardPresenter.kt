@@ -59,6 +59,7 @@ class CardPresenter(
 	val imageType: ImageType,
 	val staticHeight: Int,
 	val uniformAspect: Boolean,
+	val redvuePosterInfo: Boolean = false,
 ) : Presenter() {
 	constructor(showInfo: Boolean, imageType: ImageType, staticHeight: Int) : this(showInfo, imageType, staticHeight, false)
 	constructor(showInfo: Boolean, staticHeight: Int) : this(showInfo, ImageType.POSTER, staticHeight)
@@ -110,6 +111,7 @@ class CardPresenter(
 					imageType = imageType,
 					staticHeight = staticHeight,
 					uniformAspect = uniformAspect,
+					redvuePosterInfo = redvuePosterInfo,
 				)
 			}
 
@@ -285,12 +287,21 @@ private fun CardViewHolderContent(
 	imageType: ImageType,
 	staticHeight: Int,
 	uniformAspect: Boolean,
+	redvuePosterInfo: Boolean,
 ) {
 	val context = LocalContext.current
 	val localDensity = LocalDensity.current
 
 	val title = remember(item, context) { item?.getCardName(context) }
-	val subtitle = remember(item, context) { item?.getSubText(context) }
+	val subtitle = remember(item, context, redvuePosterInfo) {
+		val media = item?.baseItem
+		if (redvuePosterInfo && media != null && media.type in setOf(BaseItemKind.MOVIE, BaseItemKind.SERIES)) {
+			listOfNotNull(
+				media.productionYear?.toString(),
+				media.communityRating?.takeIf { it > 0 }?.let { "★ " + String.format(java.util.Locale.US, "%.1f", it) },
+			).joinToString(" · ").takeIf { it.isNotBlank() }
+		} else item?.getSubText(context)
+	}
 	val displayConfig = remember(item, imageType, uniformAspect) { item?.getDisplayConfig(imageType, uniformAspect) }
 	if (item == null || displayConfig == null) return
 

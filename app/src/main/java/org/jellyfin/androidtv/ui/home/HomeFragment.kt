@@ -50,6 +50,7 @@ class HomeFragment : Fragment() {
 
 		Column(modifier = Modifier.fillMaxSize().background(Color(0xFF090909))) {
 			MainToolbar(MainToolbarActiveButton.Home)
+			RedvueFeaturedBanner()
 
 			// The leanback code has its own awful focus handling that doesn't work properly with Compose view inteop to workaround this
 			// issue we add custom behavior that only allows focus exit when the current selected row is the first one. Additionally when
