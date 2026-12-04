@@ -1,13 +1,13 @@
 <resources>
     <!-- Base Colors -->
-    <color name="jellyfin_blue">#00a4dc</color>
-    <color name="jellyfin_purple">#aa5cc3</color>
-    <color name="midnight_blue">#031A6B</color>
-    <color name="indigo_dye">#033860</color>
-    <color name="spanish_blue">#1E76BA</color>
+    <color name="jellyfin_blue">#E50914</color>
+    <color name="jellyfin_purple">#B20710</color>
+    <color name="midnight_blue">#181818</color>
+    <color name="indigo_dye">#242424</color>
+    <color name="spanish_blue">#3A3A3A</color>
     <color name="grey">#303030</color>
     <color name="grey_light">#4b4b4b</color>
-    <color name="not_quite_black">#101010</color>
+    <color name="not_quite_black">#090909</color>
     <color name="black">#000000</color>
     <color name="white">#FFFFFF</color>
     <color name="red">#CC3333</color>

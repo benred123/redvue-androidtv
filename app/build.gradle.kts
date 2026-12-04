@@ -15,7 +15,7 @@ android {
 
 		// Release version
 		applicationId = namespace
-		versionName = project.getVersionName()
+		versionName = project.getVersionName("0.20.1")
 		versionCode = getVersionCode(versionName!!)
 	}
 
@@ -72,7 +72,7 @@ android {
 
 		debug {
 			// Use different application id to run release and debug at the same time
-			applicationIdSuffix = ".debug"
+			applicationIdSuffix = ".redvue"
 
 			// Set package names used in various XML files
 			resValue("string", "app_id", namespace + applicationIdSuffix)
