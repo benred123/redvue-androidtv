@@ -1,6 +1,10 @@
 package org.jellyfin.androidtv.ui.home
 
-import androidx.compose.foundation.Image
+import android.widget.ImageView
+import org.jellyfin.androidtv.ui.composable.AsyncImage
+import org.jellyfin.androidtv.util.apiclient.itemImages
+import org.jellyfin.sdk.model.api.ImageType
+import timber.log.Timber
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
@@ -8,14 +12,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil3.compose.AsyncImagePainter
-import coil3.compose.rememberAsyncImagePainter
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import org.jellyfin.sdk.api.client.extensions.tvShowsApi
@@ -57,24 +58,29 @@ internal fun RedvueFeaturedBanner() {
                 imageTypeLimit = 1,
                 limit = 24,
             )).content
-            featured = result.items.firstOrNull { !it.name.isNullOrBlank() && it.itemBackdropImages.isNotEmpty() }
+            val candidates = result.items.filter { !it.name.isNullOrBlank() }
+            featured = candidates.firstOrNull { it.itemBackdropImages.isNotEmpty() }
+                ?: candidates.firstOrNull { it.itemImages[ImageType.THUMB] != null }
+                ?: candidates.firstOrNull { it.itemImages[ImageType.PRIMARY] != null }
+            Timber.d("REDVUE featured candidates: %s, selected: %s", candidates.size, featured?.id)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            // The home rows remain usable if discovery is unavailable.
+            Timber.w(e, "REDVUE featured discovery failed")
         }
     }
     val media = featured ?: return
-    val backdrop = media.itemBackdropImages.firstOrNull() ?: return
-    val painter = rememberAsyncImagePainter(backdrop.getUrl(api, maxWidth = 1280))
-    val state by painter.state.collectAsState()
-    if (state !is AsyncImagePainter.State.Success) return
+    val backdrop = media.itemBackdropImages.firstOrNull()
+        ?: media.itemImages[ImageType.THUMB]
+        ?: media.itemImages[ImageType.PRIMARY]
+        ?: return
 
     BoxWithConstraints(Modifier.fillMaxWidth().height(210.dp).background(Color(0xFF090909))) {
-        Image(
-            painter = painter,
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
+        AsyncImage(
+            url = backdrop.getUrl(api, maxWidth = 1280),
+            blurHash = backdrop.blurHash,
+            aspectRatio = 16f / 9f,
+            scaleType = ImageView.ScaleType.CENTER_CROP,
             modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().fillMaxWidth(0.75f),
         )
         Box(Modifier.matchParentSize().background(Brush.horizontalGradient(
