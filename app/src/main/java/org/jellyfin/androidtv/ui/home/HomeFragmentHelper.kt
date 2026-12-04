@@ -10,6 +10,9 @@ import org.jellyfin.androidtv.ui.browsing.BrowseRowDef
 import org.jellyfin.sdk.model.api.BaseItemDto
 import org.jellyfin.sdk.model.api.BaseItemKind
 import org.jellyfin.sdk.model.api.MediaType
+import org.jellyfin.sdk.model.api.ItemSortBy
+import org.jellyfin.sdk.model.api.SortOrder
+import org.jellyfin.sdk.model.api.request.GetItemsRequest
 import org.jellyfin.sdk.model.api.request.GetNextUpRequest
 import org.jellyfin.sdk.model.api.request.GetRecommendedProgramsRequest
 import org.jellyfin.sdk.model.api.request.GetRecordingsRequest
@@ -21,6 +24,19 @@ class HomeFragmentHelper(
 	private val userRepository: UserRepository,
 	private val userPreferences: UserPreferences,
 ) {
+	fun loadDiscovery(title: String, kind: BaseItemKind, sort: ItemSortBy): HomeFragmentRow {
+		val query = GetItemsRequest(
+			includeItemTypes = setOf(kind),
+			recursive = true,
+			sortBy = setOf(sort),
+			sortOrder = setOf(SortOrder.DESCENDING),
+			fields = ItemRepository.browseFields,
+			imageTypeLimit = 1,
+			limit = 30,
+		)
+		return HomeFragmentBrowseRowDefRow(BrowseRowDef(title, query, 30, false, true))
+	}
+
 	fun loadRecentlyAdded(userViews: Collection<BaseItemDto>): HomeFragmentRow {
 		return HomeFragmentLatestRow(userRepository, userViews)
 	}

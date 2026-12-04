@@ -98,7 +98,7 @@ class HomeRowsFragment : RowsSupportFragment(), AudioEventListener, View.OnKeyLi
 			}
 
 			// Start out with default sections
-			val homesections = listOf(HomeSectionType.LIBRARY_TILES_SMALL, HomeSectionType.RESUME, HomeSectionType.LIVE_TV, HomeSectionType.NEXT_UP, HomeSectionType.LATEST_MEDIA)
+			val homesections = listOf(HomeSectionType.RESUME, HomeSectionType.LATEST_MEDIA, HomeSectionType.NEXT_UP, HomeSectionType.LIVE_TV)
 
 			// Make sure the rows are empty
 			val rows = mutableListOf<HomeFragmentRow>()
@@ -108,7 +108,13 @@ class HomeRowsFragment : RowsSupportFragment(), AudioEventListener, View.OnKeyLi
 
 			// Actually add the sections
 			for (section in homesections) when (section) {
-				HomeSectionType.LATEST_MEDIA -> rows.add(helper.loadRecentlyAdded(userViewsRepository.views.first()))
+				HomeSectionType.LATEST_MEDIA -> {
+					rows.add(helper.loadRecentlyAdded(userViewsRepository.views.first()))
+					rows.add(helper.loadDiscovery("Top Rated Movies", org.jellyfin.sdk.model.api.BaseItemKind.MOVIE, org.jellyfin.sdk.model.api.ItemSortBy.COMMUNITY_RATING))
+					rows.add(helper.loadDiscovery("Top Rated Shows", org.jellyfin.sdk.model.api.BaseItemKind.SERIES, org.jellyfin.sdk.model.api.ItemSortBy.COMMUNITY_RATING))
+					rows.add(helper.loadDiscovery("Rediscover Movies", org.jellyfin.sdk.model.api.BaseItemKind.MOVIE, org.jellyfin.sdk.model.api.ItemSortBy.RANDOM))
+					rows.add(helper.loadDiscovery("Discover TV Shows", org.jellyfin.sdk.model.api.BaseItemKind.SERIES, org.jellyfin.sdk.model.api.ItemSortBy.RANDOM))
+				}
 				HomeSectionType.LIBRARY_TILES_SMALL -> rows.add(HomeFragmentViewsRow(small = false))
 				HomeSectionType.LIBRARY_BUTTONS -> rows.add(HomeFragmentViewsRow(small = true))
 				HomeSectionType.RESUME -> rows.add(helper.loadResumeVideo())
@@ -283,7 +289,7 @@ class HomeRowsFragment : RowsSupportFragment(), AudioEventListener, View.OnKeyLi
 				val itemRowAdapter = row.adapter as? ItemRowAdapter
 				itemRowAdapter?.loadMoreItemsIfNeeded(itemRowAdapter.indexOf(item))
 
-				backgroundService.setBackground(item.baseItem)
+				backgroundService.clearBackgrounds()
 			}
 		}
 	}
