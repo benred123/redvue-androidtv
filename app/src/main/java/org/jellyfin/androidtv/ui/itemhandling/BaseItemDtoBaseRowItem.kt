@@ -4,6 +4,8 @@ import android.content.Context
 import org.jellyfin.androidtv.util.apiclient.JellyfinImage
 import org.jellyfin.androidtv.util.apiclient.albumPrimaryImage
 import org.jellyfin.androidtv.util.apiclient.itemImages
+import org.jellyfin.androidtv.util.apiclient.itemBackdropImages
+import org.jellyfin.androidtv.util.apiclient.parentBackdropImages
 import org.jellyfin.androidtv.util.apiclient.parentImages
 import org.jellyfin.androidtv.util.apiclient.seriesPrimaryImage
 import org.jellyfin.androidtv.util.apiclient.seriesThumbImage
@@ -130,7 +132,12 @@ open class BaseItemDtoBaseRowItem @JvmOverloads constructor(
 
 		return when (imageType) {
 			BaseRowImageType.BANNER -> baseItem?.itemImages[ImageType.BANNER] ?: primaryImage
-			BaseRowImageType.THUMB -> baseItem?.itemImages[ImageType.THUMB] ?: primaryImage
+			BaseRowImageType.THUMB -> baseItem?.itemImages?.get(ImageType.THUMB)
+				?: baseItem?.seriesThumbImage
+				?: baseItem?.parentImages?.get(ImageType.THUMB)
+				?: baseItem?.itemBackdropImages?.firstOrNull()
+				?: baseItem?.parentBackdropImages?.firstOrNull()
+				?: primaryImage
 			else -> primaryImage
 		}
 	}

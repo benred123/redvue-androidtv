@@ -4,6 +4,8 @@ import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -24,6 +26,8 @@ import kotlinx.coroutines.flow.filterNotNull
 import org.jellyfin.androidtv.R
 import org.jellyfin.androidtv.auth.repository.SessionRepository
 import org.jellyfin.androidtv.auth.repository.UserRepository
+import org.jellyfin.androidtv.data.repository.UserViewsRepository
+import org.jellyfin.sdk.model.api.CollectionType
 import org.jellyfin.androidtv.ui.NowPlayingComposable
 import org.jellyfin.androidtv.ui.base.Icon
 import org.jellyfin.androidtv.ui.base.JellyfinTheme
@@ -76,6 +80,9 @@ private fun MainToolbar(
 	activeButton: MainToolbarActiveButton,
 ) {
 	val focusRequester = remember { FocusRequester() }
+	val viewsRepository = koinInject<UserViewsRepository>()
+	val viewsFlow = remember(viewsRepository) { viewsRepository.views }
+	val views by viewsFlow.collectAsState(initial = emptyList())
 	val navigationRepository = koinInject<NavigationRepository>()
 	val mediaManager = koinInject<MediaManager>()
 	val sessionRepository = koinInject<SessionRepository>()
@@ -92,6 +99,7 @@ private fun MainToolbar(
 			.focusGroup(),
 		start = {
 			ToolbarButtons {
+				Logo(Modifier.width(112.dp).height(34.dp))
 				val userImagePainter = rememberAsyncImagePainter(userImage)
 				val userImageState by userImagePainter.state.collectAsState()
 				val userImageVisible = userImageState is AsyncImagePainter.State.Success
@@ -140,8 +148,25 @@ private fun MainToolbar(
 							}
 						},
 						colors = if (activeButton == MainToolbarActiveButton.Home) activeButtonColors else ButtonDefaults.colors(),
+						contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
 						content = { Text(stringResource(R.string.lbl_home)) }
 					)
+					for (view in views.filter { it.collectionType in setOf(CollectionType.MOVIES, CollectionType.TVSHOWS, CollectionType.BOXSETS, CollectionType.LIVETV) }) {
+						val label = when (view.collectionType) {
+							CollectionType.MOVIES -> "Movies"
+							CollectionType.TVSHOWS -> "Shows"
+							CollectionType.BOXSETS -> "Collections"
+							else -> "Live TV"
+						}
+						Button(
+							onClick = {
+								if (view.collectionType == CollectionType.LIVETV) navigationRepository.navigate(Destinations.liveTvGuide)
+								else navigationRepository.navigate(Destinations.libraryBrowser(view))
+							},
+							contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
+							content = { Text(label) },
+						)
+					}
 					Button(
 						onClick = {
 							if (activeButton != MainToolbarActiveButton.Search) {
