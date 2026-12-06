@@ -1,0 +1,81 @@
+name: Publish tested REDVUE download
+
+on:
+  push:
+    branches: [redvue-personal-live-tv]
+    paths: [.github/workflows/redvue-publish-stable.yaml]
+
+permissions:
+  actions: read
+  contents: write
+
+concurrency:
+  group: redvue-stable-release
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN_ID: "47680213899"
+      EXPECTED_SHA: c6d2386a02d54efa5445da520684276752d7f283
+      TAG: redvue-v1.0.0
+    steps:
+      - name: Verify tested run and fetch existing and new APKs
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/runs/$RUN_ID" | jq -e --arg sha "$EXPECTED_SHA" '.head_sha == $sha and .conclusion == "success"'
+          mkdir -p incoming previous publish
+          gh run download "$RUN_ID" -n REDVUE-native-APK -D incoming
+          gh release download "$TAG" -p REDVUE.apk -D previous
+      - name: Verify package, permanent signing key and version
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          APKSIGNER="$(find "$SDK/build-tools" -type f -name apksigner | sort -V | tail -1)"
+          AAPT="$(find "$SDK/build-tools" -type f -name aapt | sort -V | tail -1)"
+          test -x "$APKSIGNER" && test -x "$AAPT"
+          package_line() { "$AAPT" dump badging "$1" | sed -n '/^package: /p'; }
+          package_name() { package_line "$1" | sed -n "s/^package: name='\([^']*\)'.*/\1/p"; }
+          version_code() { package_line "$1" | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p"; }
+          cert() { "$APKSIGNER" verify --print-certs "$1" | sed -n 's/^Signer #[0-9]* certificate SHA-256 digest: //p' | sort; }
+          OLD=previous/REDVUE.apk
+          EXPECTED_PACKAGE=org.jellyfin.androidtv.redvue
+          test "$(package_name "$OLD")" = "$EXPECTED_PACKAGE"
+          OLD_CERT="$(cert "$OLD")"
+          test -n "$OLD_CERT"
+          OLD_VERSION="$(version_code "$OLD")"
+          test -n "$OLD_VERSION"
+          matches=()
+          while IFS= read -r -d '' apk; do
+            if [[ "$(package_name "$apk")" == "$EXPECTED_PACKAGE" ]]; then
+              matches+=("$apk")
+            fi
+          done < <(find incoming -type f -name '*.apk' -print0)
+          test "${#matches[@]}" -eq 1
+          NEW="${matches[0]}"
+          NEW_CERT="$(cert "$NEW")"
+          test -n "$NEW_CERT"
+          test "$NEW_CERT" = "$OLD_CERT"
+          NEW_VERSION="$(version_code "$NEW")"
+          test -n "$NEW_VERSION"
+          test "$NEW_VERSION" -ge "$OLD_VERSION"
+          cp "$NEW" publish/REDVUE.apk
+          echo "Verified package $EXPECTED_PACKAGE; version code $OLD_VERSION -> $NEW_VERSION"
+          sha256sum publish/REDVUE.apk
+      - name: Preserve previous download and publish tested APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp previous/REDVUE.apk publish/REDVUE-previous.apk
+          gh release upload "$TAG" publish/REDVUE-previous.apk
+          gh release upload "$TAG" publish/REDVUE.apk --clobber
+          mkdir verified
+          gh release download "$TAG" -p REDVUE.apk -D verified
+          cmp publish/REDVUE.apk verified/REDVUE.apk
+          echo "Verified published REDVUE APK matches tested artifact"
