@@ -70,13 +70,52 @@ class PersonalLiveTvFragment : Fragment() {
             setSingleLine(true)
             setText(saved())
         }
-        val status = TextView(context).apply { setTextColor(Color.WHITE); text = "Add an authorised HTTPS playlist." }
+        val server = EditText(context).apply {
+            hint = "HTTPS server URL"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            setSingleLine(true)
+        }
+        val username = EditText(context).apply {
+            hint = "Username"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_NO_SUGGESTIONS
+            setSingleLine(true)
+        }
+        val password = EditText(context).apply {
+            hint = "Password"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setSingleLine(true)
+        }
+        val previous = Uri.parse(saved())
+        var xtream = previous.lastPathSegment == "get.php" &&
+            previous.getQueryParameter("username") != null && previous.getQueryParameter("password") != null
+        if (xtream) {
+            server.setText(previous.buildUpon().clearQuery().fragment(null).path(previous.path.orEmpty().substringBeforeLast("/get.php")).build().toString())
+            username.setText(previous.getQueryParameter("username"))
+            password.setText(previous.getQueryParameter("password"))
+            input.setText("")
+        }
+        val toggle = Button(context)
+        val fields = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(input); addView(server); addView(username); addView(password)
+        }
+        fun refreshMode() {
+            toggle.text = if (xtream) "Xtream Codes • Switch to M3U" else "M3U Playlist • Switch to Xtream Codes"
+            input.visibility = if (xtream) View.GONE else View.VISIBLE
+            server.visibility = if (xtream) View.VISIBLE else View.GONE
+            username.visibility = server.visibility
+            password.visibility = server.visibility
+        }
+        toggle.setOnClickListener { xtream = !xtream; refreshMode() }
+        refreshMode()
+        val status = TextView(context).apply { setTextColor(Color.WHITE); text = "Add your authorised subscription." }
         val load = Button(context).apply { text = "Load channels & save" }
         val clear = Button(context).apply { text = "Remove subscription" }
         val list = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
         val scroll = ScrollView(context).apply { addView(list) }
         root.addView(title)
-        root.addView(input)
+        root.addView(toggle)
+        root.addView(ScrollView(context).apply { addView(fields) }, LinearLayout.LayoutParams(-1, -2))
         root.addView(load)
         root.addView(clear)
         root.addView(status)
@@ -86,7 +125,8 @@ class PersonalLiveTvFragment : Fragment() {
             player?.let { root.removeView(it) }
             player = null
             scroll.visibility = View.VISIBLE
-            input.visibility = View.VISIBLE
+            fields.visibility = View.VISIBLE
+            toggle.visibility = View.VISIBLE
             load.visibility = View.VISIBLE
             clear.visibility = View.VISIBLE
         }
@@ -97,10 +137,23 @@ class PersonalLiveTvFragment : Fragment() {
             generation++
             stopPlayback()
             requireContext().getSharedPreferences("personal_live_tv", 0).edit().clear().apply()
-            input.setText(""); list.removeAllViews(); status.text = "Subscription removed."
+            input.setText(""); server.setText(""); username.setText(""); password.setText(""); list.removeAllViews(); status.text = "Subscription removed."
         }
         load.setOnClickListener {
-            val source = input.text.toString().trim()
+            val source = if (xtream) {
+                val base = Uri.parse(server.text.toString().trim().trimEnd('/'))
+                if (!base.scheme.equals("https", true) || base.host.isNullOrBlank() ||
+                    base.userInfo != null || base.query != null || base.fragment != null ||
+                    username.text.isNullOrBlank() || password.text.isNullOrBlank()) {
+                    status.text = "Enter an HTTPS server URL, username and password."
+                    return@setOnClickListener
+                }
+                base.buildUpon().appendPath("get.php")
+                    .appendQueryParameter("username", username.text.toString())
+                    .appendQueryParameter("password", password.text.toString())
+                    .appendQueryParameter("type", "m3u_plus")
+                    .appendQueryParameter("output", "ts").build().toString()
+            } else input.text.toString().trim()
             if (!source.startsWith("https://", ignoreCase = true)) {
                 status.text = "An HTTPS playlist URL is required."
                 return@setOnClickListener
@@ -123,7 +176,8 @@ class PersonalLiveTvFragment : Fragment() {
                                 val video = VideoView(context)
                                 player = video
                                 scroll.visibility = View.GONE
-                                input.visibility = View.GONE
+                                fields.visibility = View.GONE
+                                toggle.visibility = View.GONE
                                 load.visibility = View.GONE
                                 clear.visibility = View.GONE
                                 root.addView(video,  root.childCount - 1, LinearLayout.LayoutParams(-1, 0, 1f))
