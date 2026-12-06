@@ -123,7 +123,7 @@ class PersonalLiveTvFragment : Fragment() {
         fun scrollFor(child: LinearLayout) = ScrollView(context).apply {
             isFillViewport = true
             isFocusable = false
-            addView(child, ScrollView.LayoutParams(-1, -2))
+            addView(child, FrameLayout.LayoutParams(-1, -2))
         }
         val root = column().apply {
             layoutParams = ViewGroup.LayoutParams(-1, -1)
@@ -211,7 +211,7 @@ class PersonalLiveTvFragment : Fragment() {
         addRow(setup, clear)
         val setupScroll = ScrollView(context).apply {
             isFocusable = false
-            addView(setup, ScrollView.LayoutParams(minOf(dp(560), resources.displayMetrics.widthPixels - dp(80)).coerceAtLeast(dp(200)), -2, Gravity.CENTER_HORIZONTAL))
+            addView(setup, FrameLayout.LayoutParams(minOf(dp(560), resources.displayMetrics.widthPixels - dp(80)).coerceAtLeast(dp(200)), -2, Gravity.CENTER_HORIZONTAL))
         }
         root.addView(setupScroll, LinearLayout.LayoutParams(-1, 0, 1f))
         fun refreshMode() {
