@@ -12,6 +12,13 @@ import android.widget.ScrollView
 import android.widget.VideoView
 import android.net.Uri
 import android.graphics.Color
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.widget.ImageView
+import android.util.LruCache
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import android.text.InputType
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
@@ -46,7 +53,9 @@ class PersonalLiveTvFragment : Fragment() {
     private var player: VideoView? = null
     private var releasePreview: (() -> Unit)? = null
     private var generation = 0
-    private data class Channel(val name: String, val uri: String)
+    private data class Channel(val name: String, val uri: String, val logo: String? = null)
+    private val logoCache = LruCache<String, Bitmap>(96)
+    private val logoSlots = Semaphore(3)
     private data class Category(val id: String, val name: String)
     private class SourceError(message: String) : IOException(message)
     private fun key(): SecretKey {
@@ -629,7 +638,58 @@ class PersonalLiveTvFragment : Fragment() {
             }
         }
         root.addOnAttachStateChangeListener(detachListener)
-        fun renderChannels(items: List<Channel>) {
+        data class LogoRow(val row: View, val image: ImageView, val fallback: TextView, val url: String)
+        val logoRows = mutableListOf<LogoRow>()
+        val logoJobs = mutableMapOf<LogoRow, Job>()
+        val attemptedLogos = mutableSetOf<LogoRow>()
+        var logoHttpAllowed = false
+        fun clearLogoRows() {
+            logoJobs.values.forEach { it.cancel() }
+            logoJobs.clear()
+            attemptedLogos.clear()
+            logoRows.clear()
+        }
+        fun showLogo(entry: LogoRow, bitmap: Bitmap) {
+            entry.image.setImageBitmap(bitmap)
+            entry.image.visibility = View.VISIBLE
+            entry.fallback.visibility = View.INVISIBLE
+        }
+        fun loadVisibleLogos() {
+            if (!channelScroll.isShown || channelScroll.height <= 0) return
+            val top = channelScroll.scrollY - dp(80)
+            val bottom = channelScroll.scrollY + channelScroll.height + dp(80)
+            val visible = logoRows.filter { it.row.parent === channels && it.row.height > 0 &&
+                it.row.bottom >= top && it.row.top <= bottom }.toSet()
+            val obsolete = logoJobs.keys.filter { it !in visible }
+            obsolete.forEach { logoJobs.remove(it)?.cancel(); attemptedLogos.remove(it) }
+            for (entry in visible) {
+                if (entry in attemptedLogos) continue
+                attemptedLogos.add(entry)
+                val cached = logoCache.get(entry.url)
+                if (cached != null) {
+                    showLogo(entry, cached)
+                    continue
+                }
+                val allowHttp = logoHttpAllowed
+                logoJobs[entry] = viewLifecycleOwner.lifecycleScope.launch {
+                    val bitmap = withContext(Dispatchers.IO) {
+                        logoSlots.withPermit {
+                            logoCache.get(entry.url) ?: fetchLogo(entry.url, allowHttp)?.also {
+                                logoCache.put(entry.url, it)
+                            }
+                        }
+                    }
+                    logoJobs.remove(entry)
+                    if (bitmap != null && entry.row.parent === channels && entry in logoRows) showLogo(entry, bitmap)
+                }
+            }
+        }
+        channelScroll.setOnScrollChangeListener { _, _, _, _, _ -> loadVisibleLogos() }
+        channels.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> loadVisibleLogos() }
+
+        fun renderChannels(items: List<Channel>, allowHttp: Boolean) {
+            clearLogoRows()
+            logoHttpAllowed = allowHttp
             channels.removeAllViews()
             lastChannelFocus = null
             channelScroll.scrollTo(0, 0)
@@ -663,17 +723,32 @@ class PersonalLiveTvFragment : Fragment() {
                     isDuplicateParentStateEnabled = false
                 }
                 val playIcon = label("▶", 17f, Color.WHITE).apply { gravity = Gravity.CENTER }
-                item.addView(number, LinearLayout.LayoutParams(dp(26), dp(36)))
+                val logoBox = FrameLayout(context).apply {
+                    background = rounded(Color.rgb(30, 30, 34), 5)
+                }
+                val logo = ImageView(context).apply {
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                    setPadding(dp(3), dp(3), dp(3), dp(3))
+                    visibility = View.INVISIBLE
+                    isFocusable = false
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                }
+                logoBox.addView(number, FrameLayout.LayoutParams(-1, -1))
+                logoBox.addView(logo, FrameLayout.LayoutParams(-1, -1))
+                item.addView(logoBox, LinearLayout.LayoutParams(dp(44), dp(36)))
                 item.addView(name, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(6) })
                 item.addView(playIcon, LinearLayout.LayoutParams(dp(25), dp(36)))
                 item.setOnClickListener { play(channel, item) }
                 addRow(channels, item)
                 wireRowNavigation(item, channels, channelScroll, name)
+                channel.logo?.let { logoRows.add(LogoRow(item, logo, number, it)) }
             }
+            channelScroll.post { loadVisibleLogos() }
         }
 
         fun connect(source: String, useXtream: Boolean, allowHttp: Boolean) {
             val request = ++generation
+            clearLogoRows()
             releasePreview?.invoke()
             categories.removeAllViews(); channels.removeAllViews()
             lastCategoryFocus = null
@@ -707,6 +782,7 @@ class PersonalLiveTvFragment : Fragment() {
                                 for (i in 0 until categories.childCount) categories.getChildAt(i).isSelected = false
                                 item.isSelected = true
                                 prefs.edit().putString("last_category", category.id).apply()
+                                clearLogoRows()
                                 channels.removeAllViews()
                                 channelHeading.text = category.name
                                 status.text = "Loading channels…"
@@ -717,7 +793,7 @@ class PersonalLiveTvFragment : Fragment() {
                                             readXtreamChannels(source, category.id, allowHttp)
                                         }
                                         if (request != generation || selectedRequest != selection) return@launch
-                                        renderChannels(results)
+                                        renderChannels(results, allowHttp)
                                         if (browse.visibility == View.VISIBLE && item.hasFocus()) {
                                             channels.getChildAt(0)?.requestFocus()
                                         }
@@ -743,7 +819,7 @@ class PersonalLiveTvFragment : Fragment() {
                         prefs.edit().putBoolean("http_consent", allowHttp).apply()
                         sidebar.visibility = View.GONE
                         channelHeading.text = "All channels"
-                        renderChannels(rows)
+                        renderChannels(rows, allowHttp)
                         showSetup(false)
                         channels.getChildAt(0)?.requestFocus()
                     }
@@ -806,6 +882,53 @@ class PersonalLiveTvFragment : Fragment() {
             !uri.host.isNullOrBlank() && uri.userInfo == null
     }
 
+    private fun validLogo(value: String?, allowHttp: Boolean): String? {
+        val url = value?.trim()?.takeIf { it.length in 1..2048 } ?: return null
+        return url.takeIf { isWebUrl(it) && (allowHttp || Uri.parse(it).scheme.equals("https", true)) }
+    }
+
+    private fun fetchLogo(value: String, allowHttp: Boolean): Bitmap? {
+        return try {
+            var address = validLogo(value, allowHttp) ?: return null
+            repeat(4) {
+                val connection = URL(address).openConnection() as HttpURLConnection
+                connection.connectTimeout = 5000
+                connection.readTimeout = 5000
+                connection.instanceFollowRedirects = false
+                connection.setRequestProperty("Accept", "image/*")
+                try {
+                    val code = connection.responseCode
+                    if (code in 300..399) {
+                        val redirect = connection.getHeaderField("Location") ?: return null
+                        address = validLogo(URL(URL(address), redirect).toString(), allowHttp) ?: return null
+                    } else {
+                        if (code != 200 || connection.contentLength > 524288) return null
+                        val bytes = connection.inputStream.use { input ->
+                            val output = java.io.ByteArrayOutputStream()
+                            val buffer = ByteArray(8192)
+                            while (true) {
+                                val n = input.read(buffer)
+                                if (n < 0) break
+                                if (output.size() + n > 524288) return null
+                                output.write(buffer, 0, n)
+                            }
+                            output.toByteArray()
+                        }
+                        val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+                        if (options.outWidth !in 1..8192 || options.outHeight !in 1..8192) return null
+                        var sample = 1
+                        while (maxOf(options.outWidth, options.outHeight) / sample > 160) sample *= 2
+                        options.inSampleSize = sample
+                        options.inJustDecodeBounds = false
+                        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+                    }
+                } finally { connection.disconnect() }
+            }
+            null
+        } catch (_: Exception) { null }
+    }
+
     private fun readChannels(source: String, allowHttp: Boolean): List<Channel> {
         val connection = URL(source).openConnection() as HttpURLConnection
         connection.connectTimeout = 15000
@@ -816,13 +939,18 @@ class PersonalLiveTvFragment : Fragment() {
             return connection.inputStream.bufferedReader().use { reader ->
                 val channels = mutableListOf<Channel>()
                 var name: String? = null
+                var logo: String? = null
+                val logoAttribute = Regex("""tvg-logo\s*=\s*"([^"]*)"""", RegexOption.IGNORE_CASE)
                 var count = 0
                 while (count++ < 30000 && channels.size < 1000) {
                     val line = reader.readLine()?.trim() ?: break
-                    if (line.startsWith("#EXTINF:", true)) name = line.substringAfterLast(',').take(160)
-                    else if (line.isNotEmpty() && !line.startsWith("#")) {
-                        if (name != null && isWebUrl(line) && (allowHttp || Uri.parse(line).scheme.equals("https", true))) channels.add(Channel(name, line))
+                    if (line.startsWith("#EXTINF:", true)) {
+                        name = line.substringAfterLast(',').take(160)
+                        logo = validLogo(logoAttribute.find(line)?.groupValues?.get(1), allowHttp)
+                    } else if (line.isNotEmpty() && !line.startsWith("#")) {
+                        if (name != null && isWebUrl(line) && (allowHttp || Uri.parse(line).scheme.equals("https", true))) channels.add(Channel(name, line, logo))
                         name = null
+                        logo = null
                     }
                 }
                 channels
@@ -895,7 +1023,8 @@ class PersonalLiveTvFragment : Fragment() {
             val row = rows.optJSONObject(index) ?: return@mapNotNull null
             val id = row.optString("stream_id")
             if (id.isBlank()) null else Channel(row.optString("name", id).take(160),
-                base.buildUpon().appendPath("live").appendPath(user).appendPath(pass).appendPath(id + ".ts").build().toString())
+                base.buildUpon().appendPath("live").appendPath(user).appendPath(pass).appendPath(id + ".ts").build().toString(),
+                validLogo(row.optString("stream_icon"), allowHttp))
         }
     }
 
