@@ -21,14 +21,13 @@ import kotlinx.coroutines.withContext
 import java.net.URL
 import java.net.HttpURLConnection
 import android.app.AlertDialog
-import android.app.Dialog
+import androidx.activity.OnBackPressedCallback
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.StateListDrawable
 import android.text.method.PasswordTransformationMethod
 import android.view.Gravity
 import android.view.KeyEvent
-import android.view.WindowManager
 import android.widget.FrameLayout
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
@@ -45,7 +44,7 @@ import java.io.IOException
 
 class PersonalLiveTvFragment : Fragment() {
     private var player: VideoView? = null
-    private var playbackDialog: Dialog? = null
+    private var releasePreview: (() -> Unit)? = null
     private var generation = 0
     private data class Channel(val name: String, val uri: String)
     private data class Category(val id: String, val name: String)
@@ -247,24 +246,67 @@ class PersonalLiveTvFragment : Fragment() {
             setPadding(0, dp(5), 0, dp(14))
         }
         val channelPane = column().apply {
-            setPadding(dp(20), dp(10), 0, 0)
+            setPadding(dp(14), dp(10), 0, 0)
             addView(channelHeading)
             addView(channelSubheading)
             addView(channelScroll, LinearLayout.LayoutParams(-1, 0, 1f))
         }
+        val previewTitle = label("LIVE PREVIEW", 12f, muted).apply {
+            letterSpacing = 0.12f
+            setPadding(0, dp(6), 0, dp(12))
+        }
+        val previewSlot = FrameLayout(context).apply {
+            background = rounded(Color.rgb(5, 5, 7), 8, border)
+        }
+        val previewPlaceholder = label("Select a channel to preview", 14f, muted).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(8), 0, dp(8), 0)
+        }
+        previewSlot.addView(previewPlaceholder, FrameLayout.LayoutParams(-1, -1))
+        previewSlot.addOnLayoutChangeListener { v, left, _, right, _, _, _, _, _ ->
+            val target = (right - left) * 9 / 16
+            if (target > 0 && v.layoutParams.height != target) {
+                v.layoutParams = v.layoutParams.apply { height = target }
+            }
+        }
+        val previewLive = label("LIVE TV", 12f, accent).apply {
+            letterSpacing = 0.12f
+            setPadding(0, dp(17), 0, dp(7))
+        }
+        val previewName = label("Choose a channel", 22f).apply {
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            maxLines = 2
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }
+        val previewHint = label("Press OK to start a live preview.", 13f, muted).apply {
+            setPadding(0, dp(9), 0, dp(14))
+        }
+        val watch = button("Watch full screen  ›").apply { isEnabled = false }
+        val previewPane = column().apply {
+            setPadding(dp(14), dp(10), dp(12), dp(8))
+            background = rounded(Color.rgb(16, 16, 19), 10, border)
+            addView(previewTitle)
+            addView(previewSlot, LinearLayout.LayoutParams(-1, dp(140)))
+            addView(previewLive)
+            addView(previewName)
+            addView(previewHint)
+            addRow(this, watch)
+        }
         val browse = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
-            addView(sidebar, LinearLayout.LayoutParams(0, -1, 0.30f))
-            addView(channelPane, LinearLayout.LayoutParams(0, -1, 0.70f))
+            addView(sidebar, LinearLayout.LayoutParams(0, -1, 0.25f))
+            addView(channelPane, LinearLayout.LayoutParams(0, -1, 0.33f).apply { rightMargin = dp(14) })
+            addView(previewPane, LinearLayout.LayoutParams(0, -1, 0.42f))
             visibility = View.GONE
         }
         root.addView(browse, LinearLayout.LayoutParams(-1, 0, 1f))
-        val footer = label("↑ ↓  Browse     •     OK  Select / Watch     •     Back  Return", 12f, muted).apply {
+        val footer = label("↑ ↓  Browse     •     OK  Preview     •     OK again  Full screen     •     Back  Return", 12f, muted).apply {
             setPadding(0, dp(10), 0, 0)
             visibility = View.GONE
         }
         root.addView(footer)
         fun showSetup(show: Boolean) {
+            if (show) releasePreview?.invoke()
             setupScroll.visibility = if (show) View.VISIBLE else View.GONE
             browse.visibility = if (show) View.GONE else View.VISIBLE
             footer.visibility = browse.visibility
@@ -281,7 +323,7 @@ class PersonalLiveTvFragment : Fragment() {
         }
         clear.setOnClickListener {
             generation++
-            playbackDialog?.dismiss()
+            releasePreview?.invoke()
             prefs.edit().clear().apply()
             input.setText(""); server.setText(""); username.setText(""); password.setText("")
             categories.removeAllViews(); channels.removeAllViews()
@@ -294,38 +336,146 @@ class PersonalLiveTvFragment : Fragment() {
             status.text = message
             Log.w("RedvueIPTV", message)
         }
+        // Keep the video attached to one window while resizing between preview and full screen.
+        var currentChannel: Channel? = null
+        var selectedRow: View? = null
+        var playerFrame: FrameLayout? = null
+        var fullScreen = false
+        var oldSystemUi = 0
+        val screenLocation = IntArray(2)
+        val slotLocation = IntArray(2)
+        val decor = requireActivity().window.decorView as FrameLayout
+        val overlay = column().apply {
+            background = GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP,
+                intArrayOf(Color.argb(235, 8, 8, 10), Color.TRANSPARENT))
+            setPadding(dp(32), dp(38), dp(32), dp(25))
+            addView(label("REDVUE   •   LIVE TV", 14f, accent).apply {
+                letterSpacing = 0.10f
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            })
+        }
+        val overlayName = label("", 28f).apply {
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            setPadding(0, dp(8), 0, dp(9))
+        }
+        overlay.addView(overlayName)
+        overlay.addView(label("Back to live preview", 13f, muted))
+        overlay.visibility = View.GONE
+        val hideOverlay = Runnable { overlay.visibility = View.GONE }
+        fun reveal() {
+            overlay.visibility = View.VISIBLE
+            overlay.removeCallbacks(hideOverlay)
+            overlay.postDelayed(hideOverlay, 3000)
+        }
+        fun placePlayer() {
+            val frame = playerFrame ?: return
+            if (fullScreen) {
+                frame.layoutParams = FrameLayout.LayoutParams(-1, -1, Gravity.TOP or Gravity.LEFT)
+            } else if (previewSlot.isShown && previewSlot.width > 0 && previewSlot.height > 0) {
+                decor.getLocationOnScreen(screenLocation)
+                previewSlot.getLocationOnScreen(slotLocation)
+                frame.layoutParams = FrameLayout.LayoutParams(previewSlot.width, previewSlot.height, Gravity.TOP or Gravity.LEFT).apply {
+                    leftMargin = slotLocation[0] - screenLocation[0]
+                    topMargin = slotLocation[1] - screenLocation[1]
+                }
+            }
+        }
+        fun returnFocus() {
+            val row = selectedRow
+            if (row != null && row.isAttachedToWindow && row.isShown) row.requestFocus()
+            else if (watch.isEnabled && watch.isShown) watch.requestFocus()
+            else (channels.getChildAt(0) ?: categories.getChildAt(0))?.requestFocus()
+        }
+        fun leaveFullScreen() {
+            if (!fullScreen) return
+            fullScreen = false
+            overlay.removeCallbacks(hideOverlay)
+            overlay.visibility = View.GONE
+            @Suppress("DEPRECATION")
+            decor.systemUiVisibility = oldSystemUi
+            playerFrame?.isFocusable = false
+            placePlayer()
+            returnFocus()
+        }
+        val back = object : OnBackPressedCallback(false) {
+            override fun handleOnBackPressed() {
+                isEnabled = false
+                leaveFullScreen()
+            }
+        }
+        fun enterFullScreen() {
+            val frame = playerFrame ?: return
+            if (fullScreen) return
+            fullScreen = true
+            @Suppress("DEPRECATION")
+            oldSystemUi = decor.systemUiVisibility
+            @Suppress("DEPRECATION")
+            decor.systemUiVisibility = oldSystemUi or View.SYSTEM_UI_FLAG_FULLSCREEN or
+                View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+            frame.isFocusable = true
+            back.isEnabled = true
+            placePlayer()
+            frame.requestFocus()
+            reveal()
+        }
+        val positionListener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> placePlayer() }
+        previewSlot.addOnLayoutChangeListener(positionListener)
+        decor.addOnLayoutChangeListener(positionListener)
+        fun stopPreview() {
+            back.isEnabled = false
+            leaveFullScreen()
+            overlay.removeCallbacks(hideOverlay)
+            overlay.visibility = View.GONE
+            player?.stopPlayback()
+            player = null
+            (overlay.parent as? ViewGroup)?.removeView(overlay)
+            playerFrame?.let { decor.removeView(it) }
+            playerFrame = null
+            selectedRow?.isSelected = false
+            selectedRow = null
+            currentChannel = null
+            watch.isEnabled = false
+            previewName.text = "Choose a channel"
+            previewHint.text = "Press OK to start a live preview."
+            previewPlaceholder.text = "Select a channel to preview"
+        }
+        releasePreview = { stopPreview() }
+        // Register with the fragment view lifecycle after the view has been attached.
+        root.post {
+            if (view === root) requireActivity().onBackPressedDispatcher.addCallback(viewLifecycleOwner, back)
+        }
+        watch.setOnClickListener { enterFullScreen() }
         fun play(channel: Channel, selected: View) {
-            playbackDialog?.dismiss()
-            val dialog = Dialog(context, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
-            val frame = FrameLayout(context).apply { setBackgroundColor(Color.BLACK) }
-            val video = VideoView(context).apply { keepScreenOn = true }
-            val overlay = column().apply {
-                background = GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP,
-                    intArrayOf(Color.argb(235, 8, 8, 10), Color.TRANSPARENT))
-                setPadding(dp(32), dp(38), dp(32), dp(25))
-                addView(label("REDVUE   •   LIVE TV", 14f, accent).apply {
-                    typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-                    letterSpacing = 0.10f
-                })
-                addView(label(channel.name, 28f).apply {
-                    typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-                    setPadding(0, dp(8), 0, dp(9))
-                })
-                addView(label("Back to channel catalogue", 13f, muted))
+            if (currentChannel == channel && playerFrame != null) {
+                selectedRow = selected
+                selected.isSelected = true
+                enterFullScreen()
+                return
+            }
+            stopPreview()
+            currentChannel = channel
+            selectedRow = selected
+            selected.isSelected = true
+            previewName.text = channel.name
+            previewHint.text = "Connecting to live stream…"
+            overlayName.text = channel.name
+            val frame = FrameLayout(context).apply {
+                setBackgroundColor(Color.BLACK)
+                descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+                isFocusable = false
+                isClickable = false
+            }
+            val video = VideoView(context).apply {
+                keepScreenOn = true
+                isFocusable = false
+                isFocusableInTouchMode = false
             }
             frame.addView(video, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
             frame.addView(overlay, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
-            val hideOverlay = Runnable { overlay.visibility = View.GONE }
-            fun reveal() {
-                overlay.visibility = View.VISIBLE
-                overlay.removeCallbacks(hideOverlay)
-                overlay.postDelayed(hideOverlay, 3000)
-            }
-            dialog.setContentView(frame)
-            dialog.setCancelable(true)
-            dialog.setOnKeyListener { _, keyCode, event ->
-                if (keyCode == KeyEvent.KEYCODE_BACK) {
-                    if (event.action == KeyEvent.ACTION_UP) dialog.dismiss()
+            frame.setOnKeyListener { _, keyCode, event ->
+                if (!fullScreen) false
+                else if (keyCode == KeyEvent.KEYCODE_BACK) {
+                    if (event.action == KeyEvent.ACTION_UP) back.handleOnBackPressed()
                     true
                 } else if (keyCode in listOf(KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER,
                         KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN,
@@ -334,37 +484,49 @@ class PersonalLiveTvFragment : Fragment() {
                     true
                 } else false
             }
-            dialog.setOnDismissListener {
-                overlay.removeCallbacks(hideOverlay)
-                video.stopPlayback()
-                if (player === video) player = null
-                if (playbackDialog === dialog) playbackDialog = null
-                if (selected.isAttachedToWindow) selected.requestFocus()
+            video.setOnPreparedListener {
+                if (player === video) previewHint.text = "Press OK again to watch full screen."
             }
             video.setOnErrorListener { _, what, extra ->
-                status.text = "Unable to play this channel (" + what + "/" + extra + ")."
-                dialog.dismiss()
+                if (player === video) {
+                    stopPreview()
+                    previewName.text = channel.name
+                    previewHint.text = "Unable to play (" + what + "/" + extra + "). Select the channel to retry."
+                    if (selected.isAttachedToWindow) selected.requestFocus()
+                }
                 true
             }
-            playbackDialog = dialog
-            player = video
-            dialog.show()
-            dialog.window?.apply {
-                setLayout(-1, -1)
-                addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or WindowManager.LayoutParams.FLAG_FULLSCREEN)
-                @Suppress("DEPRECATION")
-                decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_FULLSCREEN or
-                    View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+            video.setOnCompletionListener {
+                if (player === video) {
+                    stopPreview()
+                    previewName.text = channel.name
+                    previewHint.text = "Stream ended. Select the channel to retry."
+                }
             }
-            reveal()
+            playerFrame = frame
+            player = video
+            decor.addView(frame, FrameLayout.LayoutParams(1, 1))
+            placePlayer()
+            watch.isEnabled = true
             video.setVideoURI(Uri.parse(channel.uri))
             video.start()
         }
+        val detachListener = object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) = Unit
+            override fun onViewDetachedFromWindow(v: View) {
+                stopPreview()
+                back.remove()
+                decor.removeOnLayoutChangeListener(positionListener)
+                previewSlot.removeOnLayoutChangeListener(positionListener)
+                v.removeOnAttachStateChangeListener(this)
+            }
+        }
+        root.addOnAttachStateChangeListener(detachListener)
         fun renderChannels(items: List<Channel>) {
             channels.removeAllViews()
             channelScroll.scrollTo(0, 0)
             status.text = if (items.isEmpty()) "No compatible channels found." else "Subscription connected"
-            channelSubheading.text = items.size.toString() + " channels  •  Select to watch"
+            channelSubheading.text = items.size.toString() + " channels"
             items.forEachIndexed { index, channel ->
                 val item = LinearLayout(context).apply {
                     gravity = Gravity.CENTER_VERTICAL
@@ -374,7 +536,9 @@ class PersonalLiveTvFragment : Fragment() {
                     setPadding(dp(12), dp(8), dp(12), dp(8))
                     minimumHeight = dp(56)
                     contentDescription = channel.name
+                    isSelected = currentChannel == channel
                 }
+                if (currentChannel == channel) selectedRow = item
                 val number = label((index + 1).toString().padStart(2, '0'), 13f, muted).apply {
                     gravity = Gravity.CENTER
                 }
@@ -384,9 +548,9 @@ class PersonalLiveTvFragment : Fragment() {
                     ellipsize = android.text.TextUtils.TruncateAt.END
                 }
                 val playIcon = label("▶", 17f, Color.WHITE).apply { gravity = Gravity.CENTER }
-                item.addView(number, LinearLayout.LayoutParams(dp(44), dp(36)))
-                item.addView(name, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(12) })
-                item.addView(playIcon, LinearLayout.LayoutParams(dp(36), dp(36)))
+                item.addView(number, LinearLayout.LayoutParams(dp(26), dp(36)))
+                item.addView(name, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(6) })
+                item.addView(playIcon, LinearLayout.LayoutParams(dp(25), dp(36)))
                 item.setOnClickListener { play(channel, item) }
                 addRow(channels, item)
             }
@@ -394,6 +558,7 @@ class PersonalLiveTvFragment : Fragment() {
 
         fun connect(source: String, useXtream: Boolean, allowHttp: Boolean) {
             val request = ++generation
+            releasePreview?.invoke()
             categories.removeAllViews(); channels.removeAllViews()
             channelHeading.text = "Connecting…"
             channelSubheading.text = "Loading your channel catalogue"
@@ -614,13 +779,13 @@ class PersonalLiveTvFragment : Fragment() {
     }
 
     override fun onStop() {
-        playbackDialog?.dismiss()
+        releasePreview?.invoke()
         super.onStop()
     }
     override fun onDestroyView() {
         generation++
-        playbackDialog?.dismiss()
-        playbackDialog = null
+        releasePreview?.invoke()
+        releasePreview = null
         player?.stopPlayback()
         player = null
         super.onDestroyView()
