@@ -40,6 +40,8 @@ import org.jellyfin.androidtv.ui.base.button.IconButton
 import org.jellyfin.androidtv.ui.base.button.IconButtonDefaults
 import org.jellyfin.androidtv.ui.navigation.ActivityDestinations
 import org.jellyfin.androidtv.ui.navigation.Destinations
+import org.jellyfin.androidtv.ui.personal.PersonalLiveTvFragment
+import org.jellyfin.androidtv.ui.navigation.fragmentDestination
 import org.jellyfin.androidtv.ui.navigation.NavigationRepository
 import org.jellyfin.androidtv.ui.playback.MediaManager
 import org.jellyfin.androidtv.ui.settings.compat.SettingsViewModel
@@ -156,7 +158,7 @@ private fun MainToolbar(
 							CollectionType.MOVIES -> "Movies"
 							CollectionType.TVSHOWS -> "Shows"
 							CollectionType.BOXSETS -> "Collections"
-							else -> "Live TV"
+							else -> "REDVUE Channels"
 						}
 						Button(
 							onClick = {
@@ -167,6 +169,11 @@ private fun MainToolbar(
 							content = { Text(label) },
 						)
 					}
+					Button(
+						onClick = { navigationRepository.navigate(fragmentDestination<PersonalLiveTvFragment>()) },
+						contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
+						content = { Text("Live TV") },
+					)
 					Button(
 						onClick = {
 							if (activeButton != MainToolbarActiveButton.Search) {

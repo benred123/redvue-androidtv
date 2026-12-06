@@ -1,0 +1,186 @@
+package org.jellyfin.androidtv.ui.personal
+
+import android.os.Bundle
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
+import android.widget.LinearLayout
+import android.widget.TextView
+import android.widget.Button
+import android.widget.EditText
+import android.widget.ScrollView
+import android.widget.VideoView
+import android.net.Uri
+import android.graphics.Color
+import android.text.InputType
+import androidx.fragment.app.Fragment
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.net.URL
+import javax.net.ssl.HttpsURLConnection
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+import android.util.Base64
+
+class PersonalLiveTvFragment : Fragment() {
+    private var player: VideoView? = null
+    private var generation = 0
+    private data class Channel(val name: String, val uri: String)
+    private fun key(): SecretKey {
+        val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        val alias = "redvue_personal_playlist"
+        return (store.getKey(alias, null) as? SecretKey) ?: KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").run {
+            init(KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build())
+            generateKey()
+        }
+    }
+    private fun save(value: String) {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, key())
+        val encoded = Base64.encodeToString(cipher.iv + cipher.doFinal(value.toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)
+        requireContext().getSharedPreferences("personal_live_tv", 0).edit().putString("playlist", encoded).apply()
+    }
+    private fun saved(): String = runCatching {
+        val encoded = requireContext().getSharedPreferences("personal_live_tv", 0).getString("playlist", null) ?: return ""
+        val bytes = Base64.decode(encoded, Base64.NO_WRAP)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, bytes.copyOfRange(0, 12)))
+        String(cipher.doFinal(bytes.copyOfRange(12, bytes.size)), Charsets.UTF_8)
+    }.getOrDefault("")
+
+    override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
+        val context = requireContext()
+        val root = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.rgb(9, 9, 9))
+            setPadding(32, 16, 32, 16)
+        }
+        val title = TextView(context).apply { text = "REDVUE • Personal Live TV"; textSize = 24f; setTextColor(Color.WHITE) }
+        val input = EditText(context).apply {
+            hint = "HTTPS M3U playlist URL"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setSingleLine(true)
+            setText(saved())
+        }
+        val status = TextView(context).apply { setTextColor(Color.WHITE); text = "Add an authorised HTTPS playlist." }
+        val load = Button(context).apply { text = "Load channels & save" }
+        val clear = Button(context).apply { text = "Remove subscription" }
+        val list = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        val scroll = ScrollView(context).apply { addView(list) }
+        root.addView(title)
+        root.addView(input)
+        root.addView(load)
+        root.addView(clear)
+        root.addView(status)
+        root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        fun stopPlayback() {
+            player?.stopPlayback()
+            player?.let { root.removeView(it) }
+            player = null
+            scroll.visibility = View.VISIBLE
+            input.visibility = View.VISIBLE
+            load.visibility = View.VISIBLE
+            clear.visibility = View.VISIBLE
+        }
+        val stop = Button(context).apply { text = "Stop playback"; visibility = View.GONE }
+        root.addView(stop)
+        stop.setOnClickListener { stopPlayback(); stop.visibility = View.GONE; load.requestFocus() }
+        clear.setOnClickListener {
+            generation++
+            stopPlayback()
+            requireContext().getSharedPreferences("personal_live_tv", 0).edit().clear().apply()
+            input.setText(""); list.removeAllViews(); status.text = "Subscription removed."
+        }
+        load.setOnClickListener {
+            val source = input.text.toString().trim()
+            if (!source.startsWith("https://", ignoreCase = true)) {
+                status.text = "An HTTPS playlist URL is required."
+                return@setOnClickListener
+            }
+            val request = ++generation
+            list.removeAllViews()
+            status.text = "Loading channels…"
+            viewLifecycleOwner.lifecycleScope.launch {
+                try {
+                    val channels = withContext(Dispatchers.IO) { readChannels(source) }
+                    if (request != generation) return@launch
+                    if (channels.isEmpty()) { status.text = "No compatible HTTPS channels found."; return@launch }
+                    save(source)
+                    status.text = "${channels.size} channels"
+                    channels.forEach { channel ->
+                        list.addView(Button(context).apply {
+                            text = channel.name
+                            setOnClickListener {
+                                stopPlayback()
+                                val video = VideoView(context)
+                                player = video
+                                scroll.visibility = View.GONE
+                                input.visibility = View.GONE
+                                load.visibility = View.GONE
+                                clear.visibility = View.GONE
+                                root.addView(video,  root.childCount - 1, LinearLayout.LayoutParams(-1, 0, 1f))
+                                stop.visibility = View.VISIBLE
+                                status.text = channel.name
+                                video.setOnErrorListener { _, _, _ ->
+                                    status.text = "Unable to play this channel."
+                                    stopPlayback(); stop.visibility = View.GONE
+                                    true
+                                }
+                                video.setVideoURI(Uri.parse(channel.uri))
+                                video.start()
+                                stop.requestFocus()
+                            }
+                        })
+                    }
+                    list.getChildAt(0)?.requestFocus()
+                } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                catch (_: Exception) { if (request == generation) status.text = "Could not load or save playlist. Check your URL and connection." }
+            }
+        }
+        load.requestFocus()
+        return root
+    }
+
+    private fun readChannels(source: String): List<Channel> {
+        val connection = URL(source).openConnection() as HttpsURLConnection
+        connection.connectTimeout = 15000
+        connection.readTimeout = 15000
+        connection.instanceFollowRedirects = false
+        try {
+            require(connection.responseCode == 200)
+            return connection.inputStream.bufferedReader().use { reader ->
+                val channels = mutableListOf<Channel>()
+                var name: String? = null
+                var count = 0
+                while (count++ < 30000 && channels.size < 1000) {
+                    val line = reader.readLine()?.trim() ?: break
+                    if (line.startsWith("#EXTINF:", true)) name = line.substringAfterLast(',').take(160)
+                    else if (line.isNotEmpty() && !line.startsWith("#")) {
+                        if (name != null && line.startsWith("https://", true)) channels.add(Channel(name, line))
+                        name = null
+                    }
+                }
+                channels
+            }
+        } finally { connection.disconnect() }
+    }
+
+    override fun onStop() {
+        player?.pause()
+        super.onStop()
+    }
+    override fun onDestroyView() {
+        generation++
+        player?.stopPlayback()
+        player = null
+        super.onDestroyView()
+    }
+}
