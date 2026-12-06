@@ -174,15 +174,19 @@ private fun MainToolbar(
 						contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
 						content = { Text("Live TV") },
 					)
-					Button(
+					IconButton(
 						onClick = {
 							if (activeButton != MainToolbarActiveButton.Search) {
 								navigationRepository.navigate(Destinations.search())
 							}
 						},
 						colors = if (activeButton == MainToolbarActiveButton.Search) activeButtonColors else ButtonDefaults.colors(),
-						content = { Text(stringResource(R.string.lbl_search)) }
-					)
+					) {
+						Icon(
+							imageVector = ImageVector.vectorResource(R.drawable.ic_search),
+							contentDescription = stringResource(R.string.lbl_search),
+						)
+					}
 				}
 			}
 		},
