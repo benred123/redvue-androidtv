@@ -43,28 +43,28 @@ jobs:
           package_line() { "$AAPT" dump badging "$1" | sed -n '/^package: /p'; }
           package_name() { package_line "$1" | sed -n "s/^package: name='\([^']*\)'.*/\1/p"; }
           version_code() { package_line "$1" | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p"; }
-          cert() { "$APKSIGNER" verify --print-certs "$1" | sed -n 's/^Signer #[0-9]* certificate SHA-256 digest: //p' | sort; }
+          cert() { "$APKSIGNER" verify --print-certs "$1" | awk '/certificate SHA-256 digest:/ { if (length($NF) == 64 && $NF ~ /^[0-9a-fA-F]+$/) print tolower($NF) }' | sort -u; }
           OLD=previous/REDVUE.apk
           EXPECTED_PACKAGE=org.jellyfin.androidtv.redvue
-          test "$(package_name "$OLD")" = "$EXPECTED_PACKAGE"
+          test "$(package_name "$OLD")" = "$EXPECTED_PACKAGE" || { echo "::error::Existing APK package mismatch"; exit 1; }
           OLD_CERT="$(cert "$OLD")"
-          test -n "$OLD_CERT"
+          test -n "$OLD_CERT" || { echo "::error::Unable to extract existing APK certificate"; exit 1; }
           OLD_VERSION="$(version_code "$OLD")"
-          test -n "$OLD_VERSION"
+          test -n "$OLD_VERSION" || { echo "::error::Unable to read existing version code"; exit 1; }
           matches=()
           while IFS= read -r -d '' apk; do
             if [[ "$(package_name "$apk")" == "$EXPECTED_PACKAGE" ]]; then
               matches+=("$apk")
             fi
           done < <(find incoming -type f -name '*.apk' -print0)
-          test "${#matches[@]}" -eq 1
+          test "${#matches[@]}" -eq 1 || { echo "::error::Expected exactly one REDVUE APK, found ${#matches[@]}"; exit 1; }
           NEW="${matches[0]}"
           NEW_CERT="$(cert "$NEW")"
-          test -n "$NEW_CERT"
-          test "$NEW_CERT" = "$OLD_CERT"
+          test -n "$NEW_CERT" || { echo "::error::Unable to extract new APK certificate"; exit 1; }
+          test "$NEW_CERT" = "$OLD_CERT" || { echo "::error::Signing certificates differ; refusing to replace APK"; exit 1; }
           NEW_VERSION="$(version_code "$NEW")"
           test -n "$NEW_VERSION"
-          test "$NEW_VERSION" -ge "$OLD_VERSION"
+          test "$NEW_VERSION" -ge "$OLD_VERSION" || { echo "::error::New APK version code is lower than previous"; exit 1; }
           cp "$NEW" publish/REDVUE.apk
           echo "Verified package $EXPECTED_PACKAGE; version code $OLD_VERSION -> $NEW_VERSION"
           sha256sum publish/REDVUE.apk
