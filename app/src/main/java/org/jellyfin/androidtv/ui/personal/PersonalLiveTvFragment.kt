@@ -77,7 +77,7 @@ class PersonalLiveTvFragment : Fragment() {
         }
         val username = EditText(context).apply {
             hint = "Username"
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_NO_SUGGESTIONS
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
             setSingleLine(true)
         }
         val password = EditText(context).apply {
