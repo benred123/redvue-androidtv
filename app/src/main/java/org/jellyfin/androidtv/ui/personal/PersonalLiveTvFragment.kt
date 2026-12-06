@@ -19,7 +19,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.net.URL
-import javax.net.ssl.HttpsURLConnection
+import java.net.HttpURLConnection
+import android.app.AlertDialog
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import java.security.KeyStore
@@ -65,13 +66,13 @@ class PersonalLiveTvFragment : Fragment() {
         }
         val title = TextView(context).apply { text = "REDVUE • Personal Live TV"; textSize = 24f; setTextColor(Color.WHITE) }
         val input = EditText(context).apply {
-            hint = "HTTPS M3U playlist URL"
+            hint = "HTTP or HTTPS M3U playlist URL"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
             setSingleLine(true)
             setText(saved())
         }
         val server = EditText(context).apply {
-            hint = "HTTPS server URL"
+            hint = "HTTP or HTTPS server URL"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
             setSingleLine(true)
         }
@@ -142,10 +143,10 @@ class PersonalLiveTvFragment : Fragment() {
         load.setOnClickListener {
             val source = if (xtream) {
                 val base = Uri.parse(server.text.toString().trim().trimEnd('/'))
-                if (!base.scheme.equals("https", true) || base.host.isNullOrBlank() ||
+                if (!isWebUrl(base.toString()) || base.host.isNullOrBlank() ||
                     base.userInfo != null || base.query != null || base.fragment != null ||
                     username.text.isNullOrBlank() || password.text.isNullOrBlank()) {
-                    status.text = "Enter an HTTPS server URL, username and password."
+                    status.text = "Enter an HTTP or HTTPS server URL, username and password."
                     return@setOnClickListener
                 }
                 base.buildUpon().appendPath("get.php")
@@ -154,18 +155,19 @@ class PersonalLiveTvFragment : Fragment() {
                     .appendQueryParameter("type", "m3u_plus")
                     .appendQueryParameter("output", "ts").build().toString()
             } else input.text.toString().trim()
-            if (!source.startsWith("https://", ignoreCase = true)) {
-                status.text = "An HTTPS playlist URL is required."
+            if (!isWebUrl(source)) {
+                status.text = "A valid HTTP or HTTPS playlist URL is required."
                 return@setOnClickListener
             }
+            fun loadPlaylist(allowHttp: Boolean) {
             val request = ++generation
             list.removeAllViews()
             status.text = "Loading channels…"
             viewLifecycleOwner.lifecycleScope.launch {
                 try {
-                    val channels = withContext(Dispatchers.IO) { readChannels(source) }
+                    val channels = withContext(Dispatchers.IO) { readChannels(source, allowHttp) }
                     if (request != generation) return@launch
-                    if (channels.isEmpty()) { status.text = "No compatible HTTPS channels found."; return@launch }
+                    if (channels.isEmpty()) { status.text = "No compatible channels found. HTTP streams require explicit consent."; return@launch }
                     save(source)
                     status.text = "${channels.size} channels"
                     channels.forEach { channel ->
@@ -198,13 +200,30 @@ class PersonalLiveTvFragment : Fragment() {
                 } catch (e: kotlinx.coroutines.CancellationException) { throw e }
                 catch (_: Exception) { if (request == generation) status.text = "Could not load or save playlist. Check your URL and connection." }
             }
+            }
+            AlertDialog.Builder(context)
+                .setTitle("Connection security")
+                .setMessage("HTTPS is recommended. Allowing HTTP means playlist requests and stream URLs may transmit credentials without encryption. Only use trusted, authorised sources.")
+                .setPositiveButton("Allow HTTP") { _, _ -> loadPlaylist(true) }
+                .setNegativeButton("HTTPS only") { _, _ ->
+                    if (Uri.parse(source).scheme.equals("https", true)) loadPlaylist(false)
+                    else status.text = "HTTP connection cancelled."
+                }
+                .setNeutralButton("Cancel", null)
+                .show()
         }
         load.requestFocus()
         return root
     }
 
-    private fun readChannels(source: String): List<Channel> {
-        val connection = URL(source).openConnection() as HttpsURLConnection
+    private fun isWebUrl(value: String): Boolean {
+        val uri = Uri.parse(value)
+        return (uri.scheme.equals("http", true) || uri.scheme.equals("https", true)) &&
+            !uri.host.isNullOrBlank() && uri.userInfo == null
+    }
+
+    private fun readChannels(source: String, allowHttp: Boolean): List<Channel> {
+        val connection = URL(source).openConnection() as HttpURLConnection
         connection.connectTimeout = 15000
         connection.readTimeout = 15000
         connection.instanceFollowRedirects = false
@@ -218,7 +237,7 @@ class PersonalLiveTvFragment : Fragment() {
                     val line = reader.readLine()?.trim() ?: break
                     if (line.startsWith("#EXTINF:", true)) name = line.substringAfterLast(',').take(160)
                     else if (line.isNotEmpty() && !line.startsWith("#")) {
-                        if (name != null && line.startsWith("https://", true)) channels.add(Channel(name, line))
+                        if (name != null && isWebUrl(line) && (allowHttp || Uri.parse(line).scheme.equals("https", true))) channels.add(Channel(name, line))
                         name = null
                     }
                 }
