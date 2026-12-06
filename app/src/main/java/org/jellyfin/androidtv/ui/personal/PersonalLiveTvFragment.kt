@@ -155,11 +155,11 @@ class PersonalLiveTvFragment : Fragment() {
             setPadding(dp(13), dp(7), dp(13), dp(7))
             background = rounded(Color.rgb(30, 30, 34), 5, border)
         }
-        val settings = button("Subscription")
+        val settings = button("⚙  Playlist settings")
         header.addView(title)
         header.addView(section, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(16) })
         header.addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
-        header.addView(settings, LinearLayout.LayoutParams(dp(142), dp(42)))
+        header.addView(settings, LinearLayout.LayoutParams(dp(184), dp(42)))
         root.addView(header, LinearLayout.LayoutParams(-1, -2))
         val status = label("Connect your authorised subscription.", 13f, muted).apply {
             setPadding(0, dp(12), 0, dp(12))
@@ -331,6 +331,19 @@ class PersonalLiveTvFragment : Fragment() {
         }
         root.addView(footer)
 
+        val settingsPanel = column().apply {
+            setPadding(dp(24), dp(18), dp(24), dp(18))
+            background = rounded(surface, 12, border)
+        }
+        val settingsScroll = ScrollView(context).apply {
+            isFocusable = false
+            descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
+            visibility = View.GONE
+            addView(settingsPanel, FrameLayout.LayoutParams(
+                minOf(dp(620), resources.displayMetrics.widthPixels - dp(80)).coerceAtLeast(dp(200)),
+                -2, Gravity.CENTER_HORIZONTAL))
+        }
+        root.addView(settingsScroll, LinearLayout.LayoutParams(-1, 0, 1f))
         var lastCategoryFocus: View? = null
         var lastChannelFocus: View? = null
         fun preferredRow(list: LinearLayout, remembered: View?): View? {
@@ -418,10 +431,11 @@ class PersonalLiveTvFragment : Fragment() {
         }
         fun showSetup(show: Boolean) {
             if (show) releasePreview?.invoke()
+            settingsScroll.visibility = View.GONE
             setupScroll.visibility = if (show) View.VISIBLE else View.GONE
             browse.visibility = if (show) View.GONE else View.VISIBLE
             footer.visibility = browse.visibility
-            settings.text = if (show && categories.childCount + channels.childCount > 0) "Back to TV" else "Subscription"
+            settings.text = if (show && categories.childCount + channels.childCount > 0) "Back to TV" else "⚙  Playlist settings"
         }
         settings.setOnKeyListener { _, key, event ->
             if (key == KeyEvent.KEYCODE_DPAD_DOWN && browse.isShown) {
@@ -437,25 +451,6 @@ class PersonalLiveTvFragment : Fragment() {
                 if (event.action == KeyEvent.ACTION_DOWN) preferredRow(channels, lastChannelFocus)?.requestFocus()
                 true
             } else false
-        }
-        settings.setOnClickListener {
-            if (setupScroll.visibility != View.VISIBLE) {
-                showSetup(true)
-                load.requestFocus()
-            } else if (categories.childCount + channels.childCount > 0) {
-                showSetup(false)
-                (categories.getChildAt(0) ?: channels.getChildAt(0))?.requestFocus()
-            }
-        }
-        clear.setOnClickListener {
-            generation++
-            releasePreview?.invoke()
-            prefs.edit().clear().apply()
-            input.setText(""); server.setText(""); username.setText(""); password.setText("")
-            categories.removeAllViews(); channels.removeAllViews()
-            sidebar.visibility = View.VISIBLE
-            showSetup(true)
-            status.text = "Subscription removed."
         }
         fun showError(e: Exception) {
             val message = diagnostic(e)
@@ -700,7 +695,23 @@ class PersonalLiveTvFragment : Fragment() {
         val favourites = linkedMapOf<String, Channel>()
         val hiddenCategories = linkedSetOf<String>()
         var scope = ""
+        val hiddenChannels = linkedMapOf<String, String>()
+        var currentItems = emptyList<Channel>()
+        var currentItemsHttp = false
+        var currentFavouritesView = false
+        var connectedSource: String? = null
+        var connectedXtream = false
+        var connectedHttp = false
+        var openCategoryManager: (() -> Unit)? = null
+        var openFavourites: (() -> Unit)? = null
         var favouritesButton: Button? = null
+        fun channelKey(channel: Channel): String = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(channel.uri.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it.toInt() and 255) }
+        fun storeHiddenChannels() {
+            val data = JSONObject()
+            hiddenChannels.forEach { (id, name) -> data.put(id, name) }
+            prefs.edit().putString("hidden_channels_" + scope, data.toString()).apply()
+        }
         fun updateFavouritesCount() {
             favouritesButton?.text = "★  Favourites (" + favourites.size + ")"
         }
@@ -711,6 +722,11 @@ class PersonalLiveTvFragment : Fragment() {
                 .digest(source.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it.toInt() and 255) }
             favourites.clear()
             hiddenCategories.clear()
+            hiddenChannels.clear()
+            runCatching {
+                val data = JSONObject(prefs.getString("hidden_channels_" + scope, "{}") ?: "{}")
+                data.keys().forEach { id -> hiddenChannels[id] = data.optString(id) }
+            }
             hiddenCategories.addAll(prefs.getStringSet("hidden_" + scope, emptySet()).orEmpty())
             runCatching {
                 val encoded = prefs.getString("favourites_" + scope, null) ?: return@runCatching
@@ -735,13 +751,20 @@ class PersonalLiveTvFragment : Fragment() {
         fun renderChannels(items: List<Channel>, allowHttp: Boolean, favouritesView: Boolean = false) {
             clearLogoRows()
             logoHttpAllowed = allowHttp
+            currentItems = items
+            currentItemsHttp = allowHttp
+            currentFavouritesView = favouritesView
+            val visibleItems = items.filter { channelKey(it) !in hiddenChannels }
             channels.removeAllViews()
             lastChannelFocus = null
             channelScroll.scrollTo(0, 0)
             status.text = if (items.isEmpty() && !favouritesView) "No compatible channels found." else "Subscription connected"
-            channelSubheading.text = if (favouritesView && items.isEmpty()) "Hold OK or press Menu on a channel to add it here."
-                else items.size.toString() + " channels"
-            items.forEachIndexed { index, channel ->
+            channelSubheading.text = when {
+                visibleItems.isEmpty() && items.isNotEmpty() -> "All channels hidden. Restore them in Playlist settings."
+                favouritesView && items.isEmpty() -> "Hold OK or press Menu on a channel to add it here."
+                else -> visibleItems.size.toString() + " channels" + if (items.size != visibleItems.size) " • " + (items.size - visibleItems.size) + " hidden" else ""
+            }
+            visibleItems.forEachIndexed { index, channel ->
                 val item = LinearLayout(context).apply {
                     gravity = Gravity.CENTER_VERTICAL
                     isFocusable = true
@@ -787,6 +810,7 @@ class PersonalLiveTvFragment : Fragment() {
                 item.addView(playIcon, LinearLayout.LayoutParams(dp(25), dp(36)))
                 item.setOnClickListener { play(channel, item) }
                 item.setOnLongClickListener {
+                    fun toggleFavourite() {
                     val previous = LinkedHashMap(favourites)
                     val removing = favourites.containsKey(channel.uri)
                     if (removing) favourites.remove(channel.uri) else favourites[channel.uri] = channel
@@ -805,6 +829,21 @@ class PersonalLiveTvFragment : Fragment() {
                             playIcon.setTextColor(if (removing) Color.WHITE else Color.rgb(255, 196, 75))
                         }
                     }
+                    }
+                    AlertDialog.Builder(context).setTitle(channel.name)
+                        .setItems(arrayOf(if (favourites.containsKey(channel.uri)) "Remove from favourites" else "Add to favourites", "Hide channel")) { _, choice ->
+                            if (choice == 0) toggleFavourite()
+                            else AlertDialog.Builder(context).setTitle("Hide channel?")
+                                .setMessage("Restore it any time in Playlist settings.")
+                                .setPositiveButton("Hide") { _, _ ->
+                                    hiddenChannels[channelKey(channel)] = channel.name
+                                    storeHiddenChannels()
+                                    if (currentChannel?.uri == channel.uri) releasePreview?.invoke()
+                                    renderChannels(items, allowHttp, favouritesView)
+                                    (channels.getChildAt(minOf(index, channels.childCount - 1).coerceAtLeast(0))
+                                        ?: preferredRow(categories, lastCategoryFocus))?.requestFocus()
+                                }.setNegativeButton("Cancel", null).show()
+                        }.setNegativeButton("Cancel", null).show()
                     true
                 }
                 addRow(channels, item)
@@ -816,6 +855,9 @@ class PersonalLiveTvFragment : Fragment() {
 
         fun connect(source: String, useXtream: Boolean, allowHttp: Boolean) {
             val request = ++generation
+            connectedSource = null
+            openCategoryManager = null
+            openFavourites = null
             clearLogoRows()
             releasePreview?.invoke()
             categories.removeAllViews(); channels.removeAllViews()
@@ -840,6 +882,9 @@ class PersonalLiveTvFragment : Fragment() {
                         categoryHeading.text = "CATEGORIES  •  " + rows.size
                         channelSubheading.text = "Choose a category to browse channels"
                         status.text = "Subscription connected"
+                        connectedSource = source
+                        connectedXtream = useXtream
+                        connectedHttp = allowHttp
                         loadPersonalisation(source, allowHttp)
                         var selection = 0
                         val preferred = prefs.getString("last_category_" + scope, null) ?: prefs.getString("last_category", null)
@@ -863,6 +908,7 @@ class PersonalLiveTvFragment : Fragment() {
                             updateFavouritesCount()
                             favourite.tag = favouriteId
                             favourite.setOnClickListener { selectFavourites(favourite) }
+                            openFavourites = { favourite.requestFocus(); favourite.performClick() }
                             addRow(categories, favourite)
                             wireRowNavigation(favourite, categories, categoryScroll)
                             val manage = button("⚙  Manage categories")
@@ -883,6 +929,7 @@ class PersonalLiveTvFragment : Fragment() {
                                     }
                                     .setNegativeButton("Cancel", null).show()
                             }
+                            openCategoryManager = { manage.performClick() }
                             addRow(categories, manage)
                             wireRowNavigation(manage, categories, categoryScroll)
                             val visibleRows = rows.filter { it.id !in hiddenCategories }
@@ -945,6 +992,9 @@ class PersonalLiveTvFragment : Fragment() {
                         if (rows.isEmpty()) throw SourceError("No compatible channels found.")
                         save(source)
                         prefs.edit().putBoolean("http_consent", allowHttp).apply()
+                        connectedSource = source
+                        connectedXtream = useXtream
+                        connectedHttp = allowHttp
                         loadPersonalisation(source, allowHttp)
                         sidebar.visibility = View.VISIBLE
                         categoryHeading.text = "CATEGORIES"
@@ -959,6 +1009,7 @@ class PersonalLiveTvFragment : Fragment() {
                             renderChannels(favourites.values.toList(), allowHttp, true)
                             channels.getChildAt(0)?.requestFocus()
                         }
+                        openFavourites = { favourite.requestFocus(); favourite.performClick() }
                         all.setOnClickListener {
                             all.isSelected = true
                             favourite.isSelected = false
@@ -979,6 +1030,143 @@ class PersonalLiveTvFragment : Fragment() {
                         showSetup(true)
                         showError(e)
                     }
+                }
+            }
+        }
+        fun returnToCatalogue() {
+            showSetup(false)
+            (preferredRow(categories, lastCategoryFocus) ?: preferredRow(channels, lastChannelFocus))?.requestFocus()
+        }
+        fun showPlaylistSettings() {
+            val source = connectedSource
+            if (source == null) { showSetup(true); load.requestFocus(); return }
+            releasePreview?.invoke()
+            browse.visibility = View.GONE
+            setupScroll.visibility = View.GONE
+            footer.visibility = View.GONE
+            settingsScroll.visibility = View.VISIBLE
+            settings.text = "Back to TV"
+            settingsPanel.removeAllViews()
+            addRow(settingsPanel, label("Playlist settings", 27f).apply {
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            })
+            addRow(settingsPanel, label("CONNECTED  •  " + (if (connectedXtream) "XTREAM CODES" else "M3U PLAYLIST"), 12f, accent).apply {
+                letterSpacing = 0.08f
+                setPadding(0, dp(4), 0, dp(14))
+            })
+            var firstOption: Button? = null
+            fun option(name: String, description: String, action: () -> Unit): Button {
+                val row = button(name + "   ›").apply { minimumHeight = dp(44) }
+                addRow(settingsPanel, row)
+                addRow(settingsPanel, label(description, 12f, muted).apply {
+                    setPadding(dp(12), 0, dp(8), dp(6))
+                })
+                row.setOnClickListener { action() }
+                if (firstOption == null) firstOption = row
+                return row
+            }
+            option("Edit subscription", "Change server, username, password or playlist URL.") {
+                showSetup(true)
+                load.requestFocus()
+            }
+            option("Refresh catalogue", "Reload channels and categories; keep your customisation.") {
+                connect(source, connectedXtream, connectedHttp)
+            }
+            option("Manage categories", "Choose which groups appear in Live TV.") {
+                returnToCatalogue()
+                openCategoryManager?.invoke()
+            }.isEnabled = openCategoryManager != null
+            option("Manage channels", "Hold OK or Menu on a channel to hide it or change favourites.") {
+                returnToCatalogue()
+                (preferredRow(channels, lastChannelFocus) ?: preferredRow(categories, lastCategoryFocus))?.requestFocus()
+            }
+            option("Manage favourites", favourites.size.toString() + " saved channels.") {
+                returnToCatalogue()
+                openFavourites?.invoke()
+            }
+            option("Restore hidden channels", hiddenChannels.size.toString() + " hidden channels • select any to restore.") {
+                if (hiddenChannels.isEmpty()) {
+                    Toast.makeText(context, "No hidden channels", Toast.LENGTH_SHORT).show()
+                } else {
+                    val entries = hiddenChannels.entries.toList()
+                    val checked = BooleanArray(entries.size)
+                    AlertDialog.Builder(context).setTitle("Restore hidden channels")
+                        .setMultiChoiceItems(entries.map { it.value }.toTypedArray(), checked) { _, index, value -> checked[index] = value }
+                        .setPositiveButton("Restore selected") { _, _ ->
+                            entries.forEachIndexed { index, entry -> if (checked[index]) hiddenChannels.remove(entry.key) }
+                            storeHiddenChannels()
+                            renderChannels(currentItems, currentItemsHttp, currentFavouritesView)
+                            showPlaylistSettings()
+                        }
+                        .setNeutralButton("Restore all") { _, _ ->
+                            hiddenChannels.clear()
+                            storeHiddenChannels()
+                            renderChannels(currentItems, currentItemsHttp, currentFavouritesView)
+                            showPlaylistSettings()
+                        }.setNegativeButton("Cancel", null).show()
+                }
+            }
+            option("Reset customisation", "Restore all hidden channels and categories; keep favourites.") {
+                AlertDialog.Builder(context).setTitle("Reset playlist customisation?")
+                    .setMessage("Your favourites and subscription will be kept.")
+                    .setPositiveButton("Reset") { _, _ ->
+                        hiddenCategories.clear()
+                        hiddenChannels.clear()
+                        prefs.edit().remove("hidden_" + scope).apply()
+                        storeHiddenChannels()
+                        connect(source, connectedXtream, connectedHttp)
+                    }.setNegativeButton("Cancel", null).show()
+            }
+            option("Remove subscription", "Remove the saved account and its local settings.") {
+                AlertDialog.Builder(context).setTitle("Remove subscription?")
+                    .setMessage("This removes the saved account and local playlist customisation from this device.")
+                    .setPositiveButton("Remove") { _, _ -> clear.performClick() }
+                    .setNegativeButton("Cancel", null).show()
+            }
+            settingsScroll.scrollTo(0, 0)
+            firstOption?.requestFocus()
+        }
+        settings.setOnClickListener {
+            when {
+                settingsScroll.isShown -> returnToCatalogue()
+                setupScroll.isShown && connectedSource != null -> showPlaylistSettings()
+                browse.isShown && connectedSource != null -> showPlaylistSettings()
+                else -> { showSetup(true); load.requestFocus() }
+            }
+        }
+        clear.setOnClickListener {
+            generation++
+            releasePreview?.invoke()
+            clearLogoRows()
+            connectedSource = null
+            openCategoryManager = null
+            openFavourites = null
+            favourites.clear()
+            hiddenChannels.clear()
+            hiddenCategories.clear()
+            if (scope.isNotBlank()) {
+                prefs.edit().remove("playlist").remove("http_consent").remove("last_category")
+                    .remove("favourites_" + scope).remove("hidden_" + scope)
+                    .remove("hidden_channels_" + scope).remove("last_category_" + scope).apply()
+            } else prefs.edit().remove("playlist").remove("http_consent").apply()
+            scope = ""
+            input.setText(""); server.setText(""); username.setText(""); password.setText("")
+            categories.removeAllViews(); channels.removeAllViews()
+            sidebar.visibility = View.VISIBLE
+            showSetup(true)
+            status.text = "Subscription removed."
+        }
+        val settingsBack = object : OnBackPressedCallback(false) {
+            override fun handleOnBackPressed() {
+                if (setupScroll.isShown && connectedSource != null) showPlaylistSettings()
+                else returnToCatalogue()
+            }
+        }
+        root.post {
+            if (view === root) {
+                requireActivity().onBackPressedDispatcher.addCallback(viewLifecycleOwner, settingsBack)
+                root.viewTreeObserver.addOnGlobalLayoutListener {
+                    settingsBack.isEnabled = settingsScroll.isShown || (setupScroll.isShown && connectedSource != null)
                 }
             }
         }
