@@ -337,15 +337,42 @@ class PersonalLiveTvFragment : Fragment() {
             }
             if (delta != 0) scroll.scrollBy(0, delta)
         }
-        fun wireRowNavigation(row: View, list: LinearLayout, scroll: ScrollView) {
+        fun wireRowNavigation(row: View, list: LinearLayout, scroll: ScrollView, scrollingTitle: TextView? = null) {
             row.id = View.generateViewId()
             row.isFocusable = true
             row.isFocusableInTouchMode = false
+            // Only the focused channel title may marquee; the playing/selected row
+            // and other visible rows keep their normal, static ellipsis.
+            val startMarquee = Runnable {
+                if (row.hasFocus() && row.isShown && row.isAttachedToWindow) {
+                    scrollingTitle?.ellipsize = android.text.TextUtils.TruncateAt.MARQUEE
+                    scrollingTitle?.isSelected = true
+                }
+            }
+            fun resetMarquee() {
+                scrollingTitle?.removeCallbacks(startMarquee)
+                scrollingTitle?.isSelected = false
+                scrollingTitle?.ellipsize = android.text.TextUtils.TruncateAt.END
+                scrollingTitle?.scrollTo(0, 0)
+            }
             row.setOnFocusChangeListener { _, focused ->
+                resetMarquee()
                 if (focused) {
                     if (list === categories) lastCategoryFocus = row else lastChannelFocus = row
                     row.post { keepVisible(row, list, scroll) }
+                    scrollingTitle?.postDelayed(startMarquee, 850L)
                 }
+            }
+            if (scrollingTitle != null) {
+                row.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+                    override fun onViewAttachedToWindow(v: View) {
+                        if (v.hasFocus()) scrollingTitle.postDelayed(startMarquee, 850L)
+                    }
+                    override fun onViewDetachedFromWindow(v: View) {
+                        resetMarquee()
+                    }
+                })
+                if (row.hasFocus()) scrollingTitle.postDelayed(startMarquee, 850L)
             }
             row.setOnKeyListener { _, key, event ->
                 val handled = key == KeyEvent.KEYCODE_DPAD_UP || key == KeyEvent.KEYCODE_DPAD_DOWN ||
@@ -626,8 +653,14 @@ class PersonalLiveTvFragment : Fragment() {
                 }
                 val name = label(channel.name, 16f).apply {
                     typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-                    maxLines = 1
+                    setSingleLine(true)
+                    setHorizontallyScrolling(true)
                     ellipsize = android.text.TextUtils.TruncateAt.END
+                    marqueeRepeatLimit = -1
+                    isFocusable = false
+                    isClickable = false
+                    isSelected = false
+                    isDuplicateParentStateEnabled = false
                 }
                 val playIcon = label("▶", 17f, Color.WHITE).apply { gravity = Gravity.CENTER }
                 item.addView(number, LinearLayout.LayoutParams(dp(26), dp(36)))
@@ -635,7 +668,7 @@ class PersonalLiveTvFragment : Fragment() {
                 item.addView(playIcon, LinearLayout.LayoutParams(dp(25), dp(36)))
                 item.setOnClickListener { play(channel, item) }
                 addRow(channels, item)
-                wireRowNavigation(item, channels, channelScroll)
+                wireRowNavigation(item, channels, channelScroll, name)
             }
         }
 
