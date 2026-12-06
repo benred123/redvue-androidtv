@@ -2,6 +2,8 @@ package org.jellyfin.androidtv.ui.settings.screen
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import org.jellyfin.androidtv.update.RedvueUpdater
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import org.jellyfin.androidtv.R
@@ -17,6 +19,7 @@ import org.jellyfin.androidtv.ui.settings.composable.SettingsColumn
 @Composable
 fun SettingsMainScreen() {
 	val router = LocalRouter.current
+	val context = LocalContext.current
 
 	SettingsColumn {
 		item {
@@ -72,6 +75,16 @@ fun SettingsMainScreen() {
 				modifier = Modifier.focusKey(Routes.TELEMETRY),
 			)
 
+		}
+
+		item {
+			ListButton(
+				leadingContent = { Icon(painterResource(R.drawable.ic_next), contentDescription = null) },
+				headingContent = { Text("Check for REDVUE updates") },
+				captionContent = { Text("Install the latest stable version") },
+				onClick = { RedvueUpdater.checkManually(context) },
+				modifier = Modifier.focusKey("redvue_updates"),
+			)
 		}
 
 		item {
