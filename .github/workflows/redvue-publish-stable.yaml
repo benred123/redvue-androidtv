@@ -20,8 +20,8 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      RUN_ID: "47680213899"
-      EXPECTED_SHA: c6d2386a02d54efa5445da520684276752d7f283
+      RUN_ID: "47682090663"
+      EXPECTED_SHA: 933f3a9a14fb678b74ab6715b66b7e95c108708e
       TAG: redvue-v1.0.0
     steps:
       - name: Verify tested run and fetch existing and new APKs
@@ -64,18 +64,26 @@ jobs:
           test "$NEW_CERT" = "$OLD_CERT" || { echo "::error::Signing certificates differ; refusing to replace APK"; exit 1; }
           NEW_VERSION="$(version_code "$NEW")"
           test -n "$NEW_VERSION"
-          test "$NEW_VERSION" -ge "$OLD_VERSION" || { echo "::error::New APK version code is lower than previous"; exit 1; }
+          test "$NEW_VERSION" -gt "$OLD_VERSION" || { echo "::error::New APK version must exceed previous"; exit 1; }
+          NEW_NAME="$(package_line "$NEW" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")"
+          test "$NEW_NAME" = "1.0.1" || { echo "::error::Unexpected release version $NEW_NAME"; exit 1; }
           cp "$NEW" publish/REDVUE.apk
+          HASH="$(sha256sum publish/REDVUE.apk | cut -d ' ' -f 1)"
+          SIZE="$(stat -c %s publish/REDVUE.apk)"
+          jq -n --arg package "$EXPECTED_PACKAGE" --arg version "$NEW_NAME" --argjson code "$NEW_VERSION" --arg sha "$HASH" --argjson size "$SIZE" --arg notes "Automatic stable update checks, manual check in Settings and verified in-app APK installation. All existing REDVUE features retained." '{packageName:$package,versionName:$version,versionCode:$code,sha256:$sha,size:$size,notes:$notes}' > publish/update.json
           echo "Verified package $EXPECTED_PACKAGE; version code $OLD_VERSION -> $NEW_VERSION"
-          sha256sum publish/REDVUE.apk
+          cat publish/update.json
       - name: Preserve previous download and publish tested APK
         shell: bash
         run: |
           set -euo pipefail
           cp previous/REDVUE.apk publish/REDVUE-previous.apk
-          gh release upload "$TAG" publish/REDVUE-previous.apk
+          gh release upload "$TAG" publish/REDVUE-previous.apk --clobber
           gh release upload "$TAG" publish/REDVUE.apk --clobber
           mkdir verified
           gh release download "$TAG" -p REDVUE.apk -D verified
           cmp publish/REDVUE.apk verified/REDVUE.apk
-          echo "Verified published REDVUE APK matches tested artifact"
+          gh release upload "$TAG" publish/update.json --clobber
+          gh release download "$TAG" -p update.json -D verified
+          cmp publish/update.json verified/update.json
+          echo "Verified published REDVUE APK and matching update manifest"
