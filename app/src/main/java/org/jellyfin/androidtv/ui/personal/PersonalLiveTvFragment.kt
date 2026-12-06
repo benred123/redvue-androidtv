@@ -15,6 +15,7 @@ import android.graphics.Color
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.widget.ImageView
+import android.widget.Toast
 import android.util.LruCache
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.sync.Semaphore
@@ -67,18 +68,23 @@ class PersonalLiveTvFragment : Fragment() {
             generateKey()
         }
     }
-    private fun save(value: String) {
+    private fun encrypt(value: String): String {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, key())
-        val encoded = Base64.encodeToString(cipher.iv + cipher.doFinal(value.toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)
-        requireContext().getSharedPreferences("personal_live_tv", 0).edit().putString("playlist", encoded).apply()
+        return Base64.encodeToString(cipher.iv + cipher.doFinal(value.toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)
     }
-    private fun saved(): String = runCatching {
-        val encoded = requireContext().getSharedPreferences("personal_live_tv", 0).getString("playlist", null) ?: return ""
+    private fun decrypt(encoded: String): String {
         val bytes = Base64.decode(encoded, Base64.NO_WRAP)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, bytes.copyOfRange(0, 12)))
-        String(cipher.doFinal(bytes.copyOfRange(12, bytes.size)), Charsets.UTF_8)
+        return String(cipher.doFinal(bytes.copyOfRange(12, bytes.size)), Charsets.UTF_8)
+    }
+    private fun save(value: String) {
+        requireContext().getSharedPreferences("personal_live_tv", 0).edit().putString("playlist", encrypt(value)).apply()
+    }
+    private fun saved(): String = runCatching {
+        val encoded = requireContext().getSharedPreferences("personal_live_tv", 0).getString("playlist", null) ?: return ""
+        decrypt(encoded)
     }.getOrDefault("")
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
@@ -319,7 +325,7 @@ class PersonalLiveTvFragment : Fragment() {
             visibility = View.GONE
         }
         root.addView(browse, LinearLayout.LayoutParams(-1, 0, 1f))
-        val footer = label("↑ ↓  Browse     •     OK  Preview     •     OK again  Full screen     •     Back  Return", 12f, muted).apply {
+        val footer = label("↑ ↓  Browse     •     OK  Preview / Full screen     •     Hold OK / Menu  Options     •     Back  Return", 12f, muted).apply {
             setPadding(0, dp(10), 0, 0)
             visibility = View.GONE
         }
@@ -384,6 +390,10 @@ class PersonalLiveTvFragment : Fragment() {
                 if (row.hasFocus()) scrollingTitle.postDelayed(startMarquee, 850L)
             }
             row.setOnKeyListener { _, key, event ->
+                if (key == KeyEvent.KEYCODE_MENU && row.isLongClickable) {
+                    if (event.action == KeyEvent.ACTION_UP) row.performLongClick()
+                    return@setOnKeyListener true
+                }
                 val handled = key == KeyEvent.KEYCODE_DPAD_UP || key == KeyEvent.KEYCODE_DPAD_DOWN ||
                     key == KeyEvent.KEYCODE_DPAD_LEFT || key == KeyEvent.KEYCODE_DPAD_RIGHT
                 if (!handled) {
@@ -687,14 +697,50 @@ class PersonalLiveTvFragment : Fragment() {
         channelScroll.setOnScrollChangeListener { _, _, _, _, _ -> loadVisibleLogos() }
         channels.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> loadVisibleLogos() }
 
-        fun renderChannels(items: List<Channel>, allowHttp: Boolean) {
+        val favourites = linkedMapOf<String, Channel>()
+        val hiddenCategories = linkedSetOf<String>()
+        var scope = ""
+        var favouritesButton: Button? = null
+        fun updateFavouritesCount() {
+            favouritesButton?.text = "★  Favourites (" + favourites.size + ")"
+        }
+        fun loadPersonalisation(source: String, allowHttp: Boolean) {
+            // Keep separate accounts separate; stream URLs contain credentials and
+            // must never be written in plain text.
+            scope = java.security.MessageDigest.getInstance("SHA-256")
+                .digest(source.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it.toInt() and 255) }
+            favourites.clear()
+            hiddenCategories.clear()
+            hiddenCategories.addAll(prefs.getStringSet("hidden_" + scope, emptySet()).orEmpty())
+            runCatching {
+                val encoded = prefs.getString("favourites_" + scope, null) ?: return@runCatching
+                val rows = JSONArray(decrypt(encoded))
+                for (i in 0 until rows.length()) {
+                    val row = rows.optJSONObject(i) ?: continue
+                    val uri = row.optString("uri")
+                    if (!isWebUrl(uri) || (!allowHttp && !Uri.parse(uri).scheme.equals("https", true))) continue
+                    favourites[uri] = Channel(row.optString("name"), uri, validLogo(row.optString("logo"), allowHttp))
+                }
+            }
+        }
+        fun storeFavourites(): Boolean = runCatching {
+            val rows = JSONArray()
+            favourites.values.forEach { channel ->
+                rows.put(JSONObject().put("name", channel.name).put("uri", channel.uri).put("logo", channel.logo ?: ""))
+            }
+            prefs.edit().putString("favourites_" + scope, encrypt(rows.toString())).apply()
+            true
+        }.getOrDefault(false)
+
+        fun renderChannels(items: List<Channel>, allowHttp: Boolean, favouritesView: Boolean = false) {
             clearLogoRows()
             logoHttpAllowed = allowHttp
             channels.removeAllViews()
             lastChannelFocus = null
             channelScroll.scrollTo(0, 0)
-            status.text = if (items.isEmpty()) "No compatible channels found." else "Subscription connected"
-            channelSubheading.text = items.size.toString() + " channels"
+            status.text = if (items.isEmpty() && !favouritesView) "No compatible channels found." else "Subscription connected"
+            channelSubheading.text = if (favouritesView && items.isEmpty()) "Hold OK or press Menu on a channel to add it here."
+                else items.size.toString() + " channels"
             items.forEachIndexed { index, channel ->
                 val item = LinearLayout(context).apply {
                     gravity = Gravity.CENTER_VERTICAL
@@ -722,7 +768,8 @@ class PersonalLiveTvFragment : Fragment() {
                     isSelected = false
                     isDuplicateParentStateEnabled = false
                 }
-                val playIcon = label("▶", 17f, Color.WHITE).apply { gravity = Gravity.CENTER }
+                val playIcon = label(if (favourites.containsKey(channel.uri)) "★" else "▶", 17f,
+                    if (favourites.containsKey(channel.uri)) Color.rgb(255, 196, 75) else Color.WHITE).apply { gravity = Gravity.CENTER }
                 val logoBox = FrameLayout(context).apply {
                     background = rounded(Color.rgb(30, 30, 34), 5)
                 }
@@ -739,6 +786,27 @@ class PersonalLiveTvFragment : Fragment() {
                 item.addView(name, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(6) })
                 item.addView(playIcon, LinearLayout.LayoutParams(dp(25), dp(36)))
                 item.setOnClickListener { play(channel, item) }
+                item.setOnLongClickListener {
+                    val previous = LinkedHashMap(favourites)
+                    val removing = favourites.containsKey(channel.uri)
+                    if (removing) favourites.remove(channel.uri) else favourites[channel.uri] = channel
+                    if (!storeFavourites()) {
+                        favourites.clear()
+                        favourites.putAll(previous)
+                        Toast.makeText(context, "Could not save favourites", Toast.LENGTH_SHORT).show()
+                    } else {
+                        updateFavouritesCount()
+                        Toast.makeText(context, if (removing) "Removed from favourites" else "Added to favourites", Toast.LENGTH_SHORT).show()
+                        if (favouritesView && removing) {
+                            renderChannels(favourites.values.toList(), allowHttp, true)
+                            (channels.getChildAt(minOf(index, channels.childCount - 1).coerceAtLeast(0)) ?: favouritesButton)?.requestFocus()
+                        } else {
+                            playIcon.text = if (removing) "▶" else "★"
+                            playIcon.setTextColor(if (removing) Color.WHITE else Color.rgb(255, 196, 75))
+                        }
+                    }
+                    true
+                }
                 addRow(channels, item)
                 wireRowNavigation(item, channels, channelScroll, name)
                 channel.logo?.let { logoRows.add(LogoRow(item, logo, number, it)) }
@@ -772,16 +840,72 @@ class PersonalLiveTvFragment : Fragment() {
                         categoryHeading.text = "CATEGORIES  •  " + rows.size
                         channelSubheading.text = "Choose a category to browse channels"
                         status.text = "Subscription connected"
+                        loadPersonalisation(source, allowHttp)
                         var selection = 0
-                        val preferred = prefs.getString("last_category", null)
-                        var initial: View? = null
-                        rows.forEach { category ->
+                        val preferred = prefs.getString("last_category_" + scope, null) ?: prefs.getString("last_category", null)
+                        var activeCategory: String? = null
+                        val favouriteId = "__redvue_favourites__"
+                        fun selectFavourites(item: View) {
+                            selection++
+                            activeCategory = favouriteId
+                            for (i in 0 until categories.childCount) categories.getChildAt(i).isSelected = false
+                            item.isSelected = true
+                            prefs.edit().putString("last_category_" + scope, favouriteId).apply()
+                            channelHeading.text = "Favourites"
+                            renderChannels(favourites.values.toList(), allowHttp, true)
+                            if (item.hasFocus()) channels.getChildAt(0)?.requestFocus()
+                        }
+                        fun rebuildCategories(restore: String?) {
+                            categories.removeAllViews()
+                            lastCategoryFocus = null
+                            val favourite = button("★  Favourites")
+                            favouritesButton = favourite
+                            updateFavouritesCount()
+                            favourite.tag = favouriteId
+                            favourite.setOnClickListener { selectFavourites(favourite) }
+                            addRow(categories, favourite)
+                            wireRowNavigation(favourite, categories, categoryScroll)
+                            val manage = button("⚙  Manage categories")
+                            manage.setOnClickListener {
+                                val checked = BooleanArray(rows.size) { rows[it].id !in hiddenCategories }
+                                AlertDialog.Builder(context).setTitle("Show categories")
+                                    .setMultiChoiceItems(rows.map { it.name }.toTypedArray(), checked) { _, which, enabled -> checked[which] = enabled }
+                                    .setPositiveButton("Save") { _, _ ->
+                                        hiddenCategories.clear()
+                                        rows.forEachIndexed { index, category -> if (!checked[index]) hiddenCategories.add(category.id) }
+                                        prefs.edit().putStringSet("hidden_" + scope, hiddenCategories.toSet()).apply()
+                                        rebuildCategories(activeCategory)
+                                    }
+                                    .setNeutralButton("Show all") { _, _ ->
+                                        hiddenCategories.clear()
+                                        prefs.edit().remove("hidden_" + scope).apply()
+                                        rebuildCategories(activeCategory)
+                                    }
+                                    .setNegativeButton("Cancel", null).show()
+                            }
+                            addRow(categories, manage)
+                            wireRowNavigation(manage, categories, categoryScroll)
+                            val visibleRows = rows.filter { it.id !in hiddenCategories }
+                            categoryHeading.text = "CATEGORIES  •  " + visibleRows.size + "/" + rows.size
+                            visibleRows.forEach { category ->
                             val item = button(category.name)
+                            item.tag = category.id
+                            item.setOnLongClickListener {
+                                AlertDialog.Builder(context).setTitle("Hide category?")
+                                    .setMessage(category.name + "\nYou can restore it in Manage categories.")
+                                    .setPositiveButton("Hide") { _, _ ->
+                                        hiddenCategories.add(category.id)
+                                        prefs.edit().putStringSet("hidden_" + scope, hiddenCategories.toSet()).apply()
+                                        rebuildCategories(activeCategory)
+                                    }.setNegativeButton("Cancel", null).show()
+                                true
+                            }
                             item.setOnClickListener {
                                 val selectedRequest = ++selection
+                                activeCategory = category.id
                                 for (i in 0 until categories.childCount) categories.getChildAt(i).isSelected = false
                                 item.isSelected = true
-                                prefs.edit().putString("last_category", category.id).apply()
+                                prefs.edit().putString("last_category_" + scope, category.id).apply()
                                 clearLogoRows()
                                 channels.removeAllViews()
                                 channelHeading.text = category.name
@@ -805,23 +929,49 @@ class PersonalLiveTvFragment : Fragment() {
                             }
                             addRow(categories, item)
                             wireRowNavigation(item, categories, categoryScroll)
-                            if (category.id == preferred) initial = item
+                            }
+                            val wanted = (0 until categories.childCount).map { categories.getChildAt(it) }.firstOrNull { it.tag == restore && restore != null }
+                            val target = wanted ?: categories.getChildAt(2) ?: favourite
+                            target.requestFocus()
+                            if (activeCategory != null && target.tag == activeCategory) {
+                                target.isSelected = true
+                            } else target.performClick()
                         }
                         showSetup(false)
-                        val first = initial ?: categories.getChildAt(0)
-                        first?.requestFocus()
-                        first?.performClick()
+                        rebuildCategories(preferred)
                     } else {
                         val rows = withContext(Dispatchers.IO) { readChannels(source, allowHttp) }
                         if (request != generation) return@launch
                         if (rows.isEmpty()) throw SourceError("No compatible channels found.")
                         save(source)
                         prefs.edit().putBoolean("http_consent", allowHttp).apply()
-                        sidebar.visibility = View.GONE
-                        channelHeading.text = "All channels"
-                        renderChannels(rows, allowHttp)
+                        loadPersonalisation(source, allowHttp)
+                        sidebar.visibility = View.VISIBLE
+                        categoryHeading.text = "CATEGORIES"
+                        val favourite = button("★  Favourites")
+                        favouritesButton = favourite
+                        updateFavouritesCount()
+                        val all = button("All channels")
+                        favourite.setOnClickListener {
+                            favourite.isSelected = true
+                            all.isSelected = false
+                            channelHeading.text = "Favourites"
+                            renderChannels(favourites.values.toList(), allowHttp, true)
+                            channels.getChildAt(0)?.requestFocus()
+                        }
+                        all.setOnClickListener {
+                            all.isSelected = true
+                            favourite.isSelected = false
+                            channelHeading.text = "All channels"
+                            renderChannels(rows, allowHttp)
+                            channels.getChildAt(0)?.requestFocus()
+                        }
+                        addRow(categories, favourite)
+                        wireRowNavigation(favourite, categories, categoryScroll)
+                        addRow(categories, all)
+                        wireRowNavigation(all, categories, categoryScroll)
                         showSetup(false)
-                        channels.getChildAt(0)?.requestFocus()
+                        all.performClick()
                     }
                 } catch (e: kotlinx.coroutines.CancellationException) { throw e }
                 catch (e: Exception) {
