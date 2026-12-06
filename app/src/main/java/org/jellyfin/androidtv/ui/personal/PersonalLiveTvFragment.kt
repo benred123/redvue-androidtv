@@ -79,19 +79,24 @@ class PersonalLiveTvFragment : Fragment() {
         val accent = Color.rgb(229, 9, 20)
         val muted = Color.rgb(164, 167, 174)
         fun dp(value: Int): Int = (value * resources.displayMetrics.density + 0.5f).toInt()
-        fun rounded(color: Int): GradientDrawable = GradientDrawable().apply {
+        val surface = Color.rgb(22, 22, 26)
+        val border = Color.rgb(42, 42, 48)
+        fun rounded(color: Int, radius: Int = 8, stroke: Int = Color.TRANSPARENT): GradientDrawable = GradientDrawable().apply {
             setColor(color)
-            cornerRadius = dp(7).toFloat()
+            cornerRadius = dp(radius).toFloat()
+            if (stroke != Color.TRANSPARENT) setStroke(dp(1), stroke)
         }
-        fun background(): StateListDrawable = StateListDrawable().apply {
-            addState(intArrayOf(android.R.attr.state_focused), rounded(accent))
-            addState(intArrayOf(android.R.attr.state_selected), rounded(Color.rgb(89, 24, 30)))
-            addState(intArrayOf(), rounded(Color.rgb(30, 31, 35)))
+        fun focusBackground(normal: Int = surface): StateListDrawable = StateListDrawable().apply {
+            addState(intArrayOf(android.R.attr.state_focused), rounded(Color.rgb(111, 12, 23), 8, accent))
+            addState(intArrayOf(android.R.attr.state_selected), rounded(Color.rgb(56, 18, 24), 8, Color.rgb(135, 27, 37)))
+            addState(intArrayOf(), rounded(normal, 8))
         }
         fun label(value: String, size: Float, color: Int = Color.WHITE) = TextView(context).apply {
             text = value
             textSize = size
             setTextColor(color)
+            typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+            includeFontPadding = false
         }
         fun button(value: String) = Button(context).apply {
             text = value
@@ -102,7 +107,10 @@ class PersonalLiveTvFragment : Fragment() {
             setPadding(dp(12), dp(6), dp(12), dp(6))
             minHeight = dp(42)
             minimumHeight = dp(42)
-            background = background()
+            backgroundTintList = null
+            background = focusBackground()
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            stateListAnimator = null
             isFocusable = true
             isFocusableInTouchMode = false
             maxLines = 1
@@ -120,18 +128,27 @@ class PersonalLiveTvFragment : Fragment() {
         val root = column().apply {
             layoutParams = ViewGroup.LayoutParams(-1, -1)
             setBackgroundColor(Color.rgb(11, 11, 13))
-            setPadding(dp(24), dp(16), dp(24), dp(12))
+            setPadding(dp(32), dp(20), dp(32), dp(14))
         }
         val header = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
-        val title = label("REDVUE", 24f, accent).apply { setTypeface(null, Typeface.BOLD) }
-        val section = label("  /  Live TV", 21f)
+        val title = label("REDVUE", 29f, accent).apply {
+            typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
+            letterSpacing = 0.04f
+        }
+        val section = label("LIVE TV", 13f).apply {
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            letterSpacing = 0.14f
+            setPadding(dp(13), dp(7), dp(13), dp(7))
+            background = rounded(Color.rgb(30, 30, 34), 5, border)
+        }
         val settings = button("Subscription")
         header.addView(title)
-        header.addView(section, LinearLayout.LayoutParams(0, -2, 1f))
-        header.addView(settings, LinearLayout.LayoutParams(dp(148), dp(42)))
+        header.addView(section, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(16) })
+        header.addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
+        header.addView(settings, LinearLayout.LayoutParams(dp(142), dp(42)))
         root.addView(header, LinearLayout.LayoutParams(-1, -2))
-        val status = label("Connect your authorised subscription.", 14f, muted).apply {
-            setPadding(0, dp(9), 0, dp(9))
+        val status = label("Connect your authorised subscription.", 13f, muted).apply {
+            setPadding(0, dp(12), 0, dp(12))
         }
         root.addView(status)
         val savedSource = saved()
@@ -170,16 +187,32 @@ class PersonalLiveTvFragment : Fragment() {
         val toggle = button("")
         val load = button("Connect & save")
         val clear = button("Remove subscription")
-        val setup = column()
+        val setup = column().apply {
+            setPadding(dp(20), dp(18), dp(20), dp(20))
+            background = rounded(surface, 12, border)
+        }
+        addRow(setup, label("Your subscription", 25f).apply {
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        })
+        addRow(setup, label("Connect once. Your account stays on this device.", 14f, muted).apply {
+            setPadding(0, dp(5), 0, dp(12))
+        })
         addRow(setup, toggle)
         listOf(input, server, username, password).forEach {
             it.setTextColor(Color.WHITE)
             it.setHintTextColor(muted)
+            it.textSize = 16f
+            it.setPadding(dp(12), dp(10), dp(12), dp(10))
+            it.backgroundTintList = null
+            it.background = focusBackground(Color.rgb(12, 12, 15))
             addRow(setup, it)
         }
         addRow(setup, load)
         addRow(setup, clear)
-        val setupScroll = scrollFor(setup)
+        val setupScroll = ScrollView(context).apply {
+            isFocusable = false
+            addView(setup, ScrollView.LayoutParams(minOf(dp(560), resources.displayMetrics.widthPixels - dp(80)).coerceAtLeast(dp(200)), -2, Gravity.CENTER_HORIZONTAL))
+        }
         root.addView(setupScroll, LinearLayout.LayoutParams(-1, 0, 1f))
         fun refreshMode() {
             toggle.text = if (xtream) "Xtream Codes  •  Switch to M3U" else "M3U playlist  •  Switch to Xtream Codes"
@@ -195,26 +228,46 @@ class PersonalLiveTvFragment : Fragment() {
         val channels = column()
         val categoryScroll = scrollFor(categories)
         val channelScroll = scrollFor(channels)
+        val categoryHeading = label("CATEGORIES", 12f, muted).apply {
+            letterSpacing = 0.12f
+            setPadding(dp(10), dp(6), 0, dp(14))
+        }
         val sidebar = column().apply {
-            addView(label("Categories", 17f, muted))
+            setPadding(dp(10), dp(10), dp(10), dp(8))
+            background = rounded(Color.rgb(16, 16, 19), 10, border)
+            addView(categoryHeading)
             addView(categoryScroll, LinearLayout.LayoutParams(-1, 0, 1f))
         }
-        val channelHeading = label("Channels", 19f).apply { setTypeface(null, Typeface.BOLD) }
+        val channelHeading = label("Choose a category", 24f).apply {
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }
+        val channelSubheading = label("Your channels will appear here.", 13f, muted).apply {
+            setPadding(0, dp(5), 0, dp(14))
+        }
         val channelPane = column().apply {
-            setPadding(dp(14), 0, 0, 0)
+            setPadding(dp(20), dp(10), 0, 0)
             addView(channelHeading)
+            addView(channelSubheading)
             addView(channelScroll, LinearLayout.LayoutParams(-1, 0, 1f))
         }
         val browse = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
-            addView(sidebar, LinearLayout.LayoutParams(0, -1, 0.34f))
-            addView(channelPane, LinearLayout.LayoutParams(0, -1, 0.66f))
+            addView(sidebar, LinearLayout.LayoutParams(0, -1, 0.30f))
+            addView(channelPane, LinearLayout.LayoutParams(0, -1, 0.70f))
             visibility = View.GONE
         }
         root.addView(browse, LinearLayout.LayoutParams(-1, 0, 1f))
+        val footer = label("↑ ↓  Browse     •     OK  Select / Watch     •     Back  Return", 12f, muted).apply {
+            setPadding(0, dp(10), 0, 0)
+            visibility = View.GONE
+        }
+        root.addView(footer)
         fun showSetup(show: Boolean) {
             setupScroll.visibility = if (show) View.VISIBLE else View.GONE
             browse.visibility = if (show) View.GONE else View.VISIBLE
+            footer.visibility = browse.visibility
             settings.text = if (show && categories.childCount + channels.childCount > 0) "Back to TV" else "Subscription"
         }
         settings.setOnClickListener {
@@ -246,12 +299,22 @@ class PersonalLiveTvFragment : Fragment() {
             val dialog = Dialog(context, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
             val frame = FrameLayout(context).apply { setBackgroundColor(Color.BLACK) }
             val video = VideoView(context).apply { keepScreenOn = true }
-            val overlay = label(channel.name + "  •  Back to channels", 17f).apply {
-                setBackgroundColor(Color.argb(210, 12, 12, 14))
-                setPadding(dp(18), dp(10), dp(18), dp(10))
+            val overlay = column().apply {
+                background = GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP,
+                    intArrayOf(Color.argb(235, 8, 8, 10), Color.TRANSPARENT))
+                setPadding(dp(32), dp(38), dp(32), dp(25))
+                addView(label("REDVUE   •   LIVE TV", 14f, accent).apply {
+                    typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                    letterSpacing = 0.10f
+                })
+                addView(label(channel.name, 28f).apply {
+                    typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                    setPadding(0, dp(8), 0, dp(9))
+                })
+                addView(label("Back to channel catalogue", 13f, muted))
             }
             frame.addView(video, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
-            frame.addView(overlay, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
+            frame.addView(overlay, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
             val hideOverlay = Runnable { overlay.visibility = View.GONE }
             fun reveal() {
                 overlay.visibility = View.VISIBLE
@@ -300,9 +363,30 @@ class PersonalLiveTvFragment : Fragment() {
         fun renderChannels(items: List<Channel>) {
             channels.removeAllViews()
             channelScroll.scrollTo(0, 0)
-            status.text = if (items.isEmpty()) "No compatible channels found." else items.size.toString() + " channels"
-            items.forEach { channel ->
-                val item = button(channel.name)
+            status.text = if (items.isEmpty()) "No compatible channels found." else "Subscription connected"
+            channelSubheading.text = items.size.toString() + " channels  •  Select to watch"
+            items.forEachIndexed { index, channel ->
+                val item = LinearLayout(context).apply {
+                    gravity = Gravity.CENTER_VERTICAL
+                    isFocusable = true
+                    isClickable = true
+                    background = focusBackground()
+                    setPadding(dp(12), dp(8), dp(12), dp(8))
+                    minimumHeight = dp(56)
+                    contentDescription = channel.name
+                }
+                val number = label((index + 1).toString().padStart(2, '0'), 13f, muted).apply {
+                    gravity = Gravity.CENTER
+                }
+                val name = label(channel.name, 16f).apply {
+                    typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                    maxLines = 1
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                }
+                val playIcon = label("▶", 17f, Color.WHITE).apply { gravity = Gravity.CENTER }
+                item.addView(number, LinearLayout.LayoutParams(dp(44), dp(36)))
+                item.addView(name, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(12) })
+                item.addView(playIcon, LinearLayout.LayoutParams(dp(36), dp(36)))
                 item.setOnClickListener { play(channel, item) }
                 addRow(channels, item)
             }
@@ -311,7 +395,10 @@ class PersonalLiveTvFragment : Fragment() {
         fun connect(source: String, useXtream: Boolean, allowHttp: Boolean) {
             val request = ++generation
             categories.removeAllViews(); channels.removeAllViews()
+            channelHeading.text = "Connecting…"
+            channelSubheading.text = "Loading your channel catalogue"
             status.text = "Connecting…"
+            showSetup(false)
             viewLifecycleOwner.lifecycleScope.launch {
                 try {
                     if (useXtream) {
@@ -322,17 +409,23 @@ class PersonalLiveTvFragment : Fragment() {
                         prefs.edit().putBoolean("http_consent", allowHttp).apply()
                         sidebar.visibility = View.VISIBLE
                         channelHeading.text = "Select a category"
-                        status.text = rows.size.toString() + " categories available"
+                        categoryHeading.text = "CATEGORIES  •  " + rows.size
+                        channelSubheading.text = "Choose a category to browse channels"
+                        status.text = "Subscription connected"
                         var selection = 0
+                        val preferred = prefs.getString("last_category", null)
+                        var initial: View? = null
                         rows.forEach { category ->
                             val item = button(category.name)
                             item.setOnClickListener {
                                 val selectedRequest = ++selection
                                 for (i in 0 until categories.childCount) categories.getChildAt(i).isSelected = false
                                 item.isSelected = true
+                                prefs.edit().putString("last_category", category.id).apply()
                                 channels.removeAllViews()
                                 channelHeading.text = category.name
                                 status.text = "Loading channels…"
+                                channelSubheading.text = "Loading channels…"
                                 viewLifecycleOwner.lifecycleScope.launch {
                                     try {
                                         val results = withContext(Dispatchers.IO) {
@@ -350,9 +443,12 @@ class PersonalLiveTvFragment : Fragment() {
                                 }
                             }
                             addRow(categories, item)
+                            if (category.id == preferred) initial = item
                         }
                         showSetup(false)
-                        categories.getChildAt(0)?.requestFocus()
+                        val first = initial ?: categories.getChildAt(0)
+                        first?.requestFocus()
+                        first?.performClick()
                     } else {
                         val rows = withContext(Dispatchers.IO) { readChannels(source, allowHttp) }
                         if (request != generation) return@launch
@@ -408,6 +504,9 @@ class PersonalLiveTvFragment : Fragment() {
                 .path(previous.path.orEmpty().substringBeforeLast("/") + "/player_api.php")
                 .clearQuery().appendQueryParameter("username", previous.getQueryParameter("username"))
                 .appendQueryParameter("password", previous.getQueryParameter("password")).build().toString() else savedSource
+            showSetup(false)
+            channelHeading.text = "Connecting…"
+            channelSubheading.text = "Loading your channel catalogue"
             root.post {
                 if (view === root) connect(source, xtream, allow)
             }
