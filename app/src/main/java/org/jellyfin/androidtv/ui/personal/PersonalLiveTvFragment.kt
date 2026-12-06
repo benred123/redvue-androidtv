@@ -21,6 +21,15 @@ import kotlinx.coroutines.withContext
 import java.net.URL
 import java.net.HttpURLConnection
 import android.app.AlertDialog
+import android.app.Dialog
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.StateListDrawable
+import android.text.method.PasswordTransformationMethod
+import android.view.Gravity
+import android.view.KeyEvent
+import android.view.WindowManager
+import android.widget.FrameLayout
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import java.security.KeyStore
@@ -36,6 +45,7 @@ import java.io.IOException
 
 class PersonalLiveTvFragment : Fragment() {
     private var player: VideoView? = null
+    private var playbackDialog: Dialog? = null
     private var generation = 0
     private data class Channel(val name: String, val uri: String)
     private data class Category(val id: String, val name: String)
@@ -65,17 +75,72 @@ class PersonalLiveTvFragment : Fragment() {
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
         val context = requireContext()
-        val root = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.rgb(9, 9, 9))
-            setPadding(32, 16, 32, 16)
+        val prefs = context.getSharedPreferences("personal_live_tv", 0)
+        val accent = Color.rgb(229, 9, 20)
+        val muted = Color.rgb(164, 167, 174)
+        fun dp(value: Int): Int = (value * resources.displayMetrics.density + 0.5f).toInt()
+        fun rounded(color: Int): GradientDrawable = GradientDrawable().apply {
+            setColor(color)
+            cornerRadius = dp(7).toFloat()
         }
-        val title = TextView(context).apply { text = "REDVUE • Personal Live TV"; textSize = 24f; setTextColor(Color.WHITE) }
+        fun background(): StateListDrawable = StateListDrawable().apply {
+            addState(intArrayOf(android.R.attr.state_focused), rounded(accent))
+            addState(intArrayOf(android.R.attr.state_selected), rounded(Color.rgb(89, 24, 30)))
+            addState(intArrayOf(), rounded(Color.rgb(30, 31, 35)))
+        }
+        fun label(value: String, size: Float, color: Int = Color.WHITE) = TextView(context).apply {
+            text = value
+            textSize = size
+            setTextColor(color)
+        }
+        fun button(value: String) = Button(context).apply {
+            text = value
+            isAllCaps = false
+            textSize = 15f
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER_VERTICAL or Gravity.START
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+            minHeight = dp(42)
+            minimumHeight = dp(42)
+            background = background()
+            isFocusable = true
+            isFocusableInTouchMode = false
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }
+        fun addRow(parent: LinearLayout, item: View) {
+            parent.addView(item, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(5) })
+        }
+        fun column() = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        fun scrollFor(child: LinearLayout) = ScrollView(context).apply {
+            isFillViewport = true
+            isFocusable = false
+            addView(child, ScrollView.LayoutParams(-1, -2))
+        }
+        val root = column().apply {
+            layoutParams = ViewGroup.LayoutParams(-1, -1)
+            setBackgroundColor(Color.rgb(11, 11, 13))
+            setPadding(dp(24), dp(16), dp(24), dp(12))
+        }
+        val header = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
+        val title = label("REDVUE", 24f, accent).apply { setTypeface(null, Typeface.BOLD) }
+        val section = label("  /  Live TV", 21f)
+        val settings = button("Subscription")
+        header.addView(title)
+        header.addView(section, LinearLayout.LayoutParams(0, -2, 1f))
+        header.addView(settings, LinearLayout.LayoutParams(dp(148), dp(42)))
+        root.addView(header, LinearLayout.LayoutParams(-1, -2))
+        val status = label("Connect your authorised subscription.", 14f, muted).apply {
+            setPadding(0, dp(9), 0, dp(9))
+        }
+        root.addView(status)
+        val savedSource = saved()
         val input = EditText(context).apply {
             hint = "HTTP or HTTPS M3U playlist URL"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
             setSingleLine(true)
-            setText(saved())
+            transformationMethod = PasswordTransformationMethod.getInstance()
+            setText(savedSource)
         }
         val server = EditText(context).apply {
             hint = "HTTP or HTTPS server URL"
@@ -91,23 +156,33 @@ class PersonalLiveTvFragment : Fragment() {
             hint = "Password"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
             setSingleLine(true)
+            transformationMethod = PasswordTransformationMethod.getInstance()
         }
-        val previous = Uri.parse(saved())
-        var xtream = previous.lastPathSegment in listOf("get.php", "player_api.php") &&
-            previous.getQueryParameter("username") != null && previous.getQueryParameter("password") != null
-        if (xtream) {
+        val previous = Uri.parse(savedSource)
+        var xtream = savedSource.isBlank() || (previous.lastPathSegment in listOf("get.php", "player_api.php") &&
+            previous.getQueryParameter("username") != null && previous.getQueryParameter("password") != null)
+        if (xtream && savedSource.isNotBlank()) {
             server.setText(previous.buildUpon().clearQuery().fragment(null).path(previous.path.orEmpty().substringBeforeLast("/")).build().toString())
             username.setText(previous.getQueryParameter("username"))
             password.setText(previous.getQueryParameter("password"))
             input.setText("")
         }
-        val toggle = Button(context)
-        val fields = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(input); addView(server); addView(username); addView(password)
+        val toggle = button("")
+        val load = button("Connect & save")
+        val clear = button("Remove subscription")
+        val setup = column()
+        addRow(setup, toggle)
+        listOf(input, server, username, password).forEach {
+            it.setTextColor(Color.WHITE)
+            it.setHintTextColor(muted)
+            addRow(setup, it)
         }
+        addRow(setup, load)
+        addRow(setup, clear)
+        val setupScroll = scrollFor(setup)
+        root.addView(setupScroll, LinearLayout.LayoutParams(-1, 0, 1f))
         fun refreshMode() {
-            toggle.text = if (xtream) "Xtream Codes • Switch to M3U" else "M3U Playlist • Switch to Xtream Codes"
+            toggle.text = if (xtream) "Xtream Codes  •  Switch to M3U" else "M3U playlist  •  Switch to Xtream Codes"
             input.visibility = if (xtream) View.GONE else View.VISIBLE
             server.visibility = if (xtream) View.VISIBLE else View.GONE
             username.visibility = server.visibility
@@ -115,159 +190,228 @@ class PersonalLiveTvFragment : Fragment() {
         }
         toggle.setOnClickListener { xtream = !xtream; refreshMode() }
         refreshMode()
-        val status = TextView(context).apply { setTextColor(Color.WHITE); text = "Add your authorised subscription." }
-        val load = Button(context).apply { text = "Load channels & save" }
-        val clear = Button(context).apply { text = "Remove subscription" }
-        val list = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-        val scroll = ScrollView(context).apply { addView(list) }
-        root.addView(title)
-        root.addView(toggle)
-        root.addView(ScrollView(context).apply { addView(fields) }, LinearLayout.LayoutParams(-1, -2))
-        root.addView(load)
-        root.addView(clear)
-        root.addView(status)
-        root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
-        fun stopPlayback() {
-            player?.stopPlayback()
-            player?.let { root.removeView(it) }
-            player = null
-            scroll.visibility = View.VISIBLE
-            fields.visibility = View.VISIBLE
-            toggle.visibility = View.VISIBLE
-            load.visibility = View.VISIBLE
-            clear.visibility = View.VISIBLE
+
+        val categories = column()
+        val channels = column()
+        val categoryScroll = scrollFor(categories)
+        val channelScroll = scrollFor(channels)
+        val sidebar = column().apply {
+            addView(label("Categories", 17f, muted))
+            addView(categoryScroll, LinearLayout.LayoutParams(-1, 0, 1f))
         }
-        val stop = Button(context).apply { text = "Stop playback"; visibility = View.GONE }
-        root.addView(stop)
-        stop.setOnClickListener { stopPlayback(); stop.visibility = View.GONE; load.requestFocus() }
+        val channelHeading = label("Channels", 19f).apply { setTypeface(null, Typeface.BOLD) }
+        val channelPane = column().apply {
+            setPadding(dp(14), 0, 0, 0)
+            addView(channelHeading)
+            addView(channelScroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        }
+        val browse = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(sidebar, LinearLayout.LayoutParams(0, -1, 0.34f))
+            addView(channelPane, LinearLayout.LayoutParams(0, -1, 0.66f))
+            visibility = View.GONE
+        }
+        root.addView(browse, LinearLayout.LayoutParams(-1, 0, 1f))
+        fun showSetup(show: Boolean) {
+            setupScroll.visibility = if (show) View.VISIBLE else View.GONE
+            browse.visibility = if (show) View.GONE else View.VISIBLE
+            settings.text = if (show && categories.childCount + channels.childCount > 0) "Back to TV" else "Subscription"
+        }
+        settings.setOnClickListener {
+            if (setupScroll.visibility != View.VISIBLE) {
+                showSetup(true)
+                load.requestFocus()
+            } else if (categories.childCount + channels.childCount > 0) {
+                showSetup(false)
+                (categories.getChildAt(0) ?: channels.getChildAt(0))?.requestFocus()
+            }
+        }
         clear.setOnClickListener {
             generation++
-            stopPlayback()
-            requireContext().getSharedPreferences("personal_live_tv", 0).edit().clear().apply()
-            input.setText(""); server.setText(""); username.setText(""); password.setText(""); list.removeAllViews(); status.text = "Subscription removed."
+            playbackDialog?.dismiss()
+            prefs.edit().clear().apply()
+            input.setText(""); server.setText(""); username.setText(""); password.setText("")
+            categories.removeAllViews(); channels.removeAllViews()
+            sidebar.visibility = View.VISIBLE
+            showSetup(true)
+            status.text = "Subscription removed."
+        }
+        fun showError(e: Exception) {
+            val message = diagnostic(e)
+            status.text = message
+            Log.w("RedvueIPTV", message)
+        }
+        fun play(channel: Channel, selected: View) {
+            playbackDialog?.dismiss()
+            val dialog = Dialog(context, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
+            val frame = FrameLayout(context).apply { setBackgroundColor(Color.BLACK) }
+            val video = VideoView(context).apply { keepScreenOn = true }
+            val overlay = label(channel.name + "  •  Back to channels", 17f).apply {
+                setBackgroundColor(Color.argb(210, 12, 12, 14))
+                setPadding(dp(18), dp(10), dp(18), dp(10))
+            }
+            frame.addView(video, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
+            frame.addView(overlay, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
+            val hideOverlay = Runnable { overlay.visibility = View.GONE }
+            fun reveal() {
+                overlay.visibility = View.VISIBLE
+                overlay.removeCallbacks(hideOverlay)
+                overlay.postDelayed(hideOverlay, 3000)
+            }
+            dialog.setContentView(frame)
+            dialog.setCancelable(true)
+            dialog.setOnKeyListener { _, keyCode, event ->
+                if (keyCode == KeyEvent.KEYCODE_BACK) {
+                    if (event.action == KeyEvent.ACTION_UP) dialog.dismiss()
+                    true
+                } else if (keyCode in listOf(KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER,
+                        KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN,
+                        KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT)) {
+                    if (event.action == KeyEvent.ACTION_DOWN) reveal()
+                    true
+                } else false
+            }
+            dialog.setOnDismissListener {
+                overlay.removeCallbacks(hideOverlay)
+                video.stopPlayback()
+                if (player === video) player = null
+                if (playbackDialog === dialog) playbackDialog = null
+                if (selected.isAttachedToWindow) selected.requestFocus()
+            }
+            video.setOnErrorListener { _, what, extra ->
+                status.text = "Unable to play this channel (" + what + "/" + extra + ")."
+                dialog.dismiss()
+                true
+            }
+            playbackDialog = dialog
+            player = video
+            dialog.show()
+            dialog.window?.apply {
+                setLayout(-1, -1)
+                addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or WindowManager.LayoutParams.FLAG_FULLSCREEN)
+                @Suppress("DEPRECATION")
+                decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_FULLSCREEN or
+                    View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+            }
+            reveal()
+            video.setVideoURI(Uri.parse(channel.uri))
+            video.start()
+        }
+        fun renderChannels(items: List<Channel>) {
+            channels.removeAllViews()
+            channelScroll.scrollTo(0, 0)
+            status.text = if (items.isEmpty()) "No compatible channels found." else items.size.toString() + " channels"
+            items.forEach { channel ->
+                val item = button(channel.name)
+                item.setOnClickListener { play(channel, item) }
+                addRow(channels, item)
+            }
+        }
+
+        fun connect(source: String, useXtream: Boolean, allowHttp: Boolean) {
+            val request = ++generation
+            categories.removeAllViews(); channels.removeAllViews()
+            status.text = "Connecting…"
+            viewLifecycleOwner.lifecycleScope.launch {
+                try {
+                    if (useXtream) {
+                        val rows = withContext(Dispatchers.IO) { readCategories(source, allowHttp) }
+                        if (request != generation) return@launch
+                        if (rows.isEmpty()) throw SourceError("No live TV categories returned.")
+                        save(source)
+                        prefs.edit().putBoolean("http_consent", allowHttp).apply()
+                        sidebar.visibility = View.VISIBLE
+                        channelHeading.text = "Select a category"
+                        status.text = rows.size.toString() + " categories available"
+                        var selection = 0
+                        rows.forEach { category ->
+                            val item = button(category.name)
+                            item.setOnClickListener {
+                                val selectedRequest = ++selection
+                                for (i in 0 until categories.childCount) categories.getChildAt(i).isSelected = false
+                                item.isSelected = true
+                                channels.removeAllViews()
+                                channelHeading.text = category.name
+                                status.text = "Loading channels…"
+                                viewLifecycleOwner.lifecycleScope.launch {
+                                    try {
+                                        val results = withContext(Dispatchers.IO) {
+                                            readXtreamChannels(source, category.id, allowHttp)
+                                        }
+                                        if (request != generation || selectedRequest != selection) return@launch
+                                        renderChannels(results)
+                                        if (browse.visibility == View.VISIBLE && item.hasFocus()) {
+                                            channels.getChildAt(0)?.requestFocus()
+                                        }
+                                    } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                                    catch (e: Exception) {
+                                        if (request == generation && selectedRequest == selection) showError(e)
+                                    }
+                                }
+                            }
+                            addRow(categories, item)
+                        }
+                        showSetup(false)
+                        categories.getChildAt(0)?.requestFocus()
+                    } else {
+                        val rows = withContext(Dispatchers.IO) { readChannels(source, allowHttp) }
+                        if (request != generation) return@launch
+                        if (rows.isEmpty()) throw SourceError("No compatible channels found.")
+                        save(source)
+                        prefs.edit().putBoolean("http_consent", allowHttp).apply()
+                        sidebar.visibility = View.GONE
+                        channelHeading.text = "All channels"
+                        renderChannels(rows)
+                        showSetup(false)
+                        channels.getChildAt(0)?.requestFocus()
+                    }
+                } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                catch (e: Exception) {
+                    if (request == generation) {
+                        showSetup(true)
+                        showError(e)
+                    }
+                }
+            }
         }
         load.setOnClickListener {
             val source = if (xtream) {
                 val base = Uri.parse(server.text.toString().trim().trimEnd('/'))
-                if (!isWebUrl(base.toString()) || base.host.isNullOrBlank() ||
-                    base.userInfo != null || base.query != null || base.fragment != null ||
+                if (!isWebUrl(base.toString()) || base.query != null || base.fragment != null ||
                     username.text.isNullOrBlank() || password.text.isNullOrBlank()) {
-                    status.text = "Enter an HTTP or HTTPS server URL, username and password."
+                    status.text = "Enter a server URL, username and password."
                     return@setOnClickListener
                 }
                 base.buildUpon().appendPath("player_api.php")
                     .appendQueryParameter("username", username.text.toString())
-                    .appendQueryParameter("password", password.text.toString())
-                    .build().toString()
+                    .appendQueryParameter("password", password.text.toString()).build().toString()
             } else input.text.toString().trim()
             if (!isWebUrl(source)) {
-                status.text = "A valid HTTP or HTTPS playlist URL is required."
+                status.text = "A valid HTTP or HTTPS URL is required."
                 return@setOnClickListener
             }
             val useXtream = xtream
-            fun loadPlaylist(allowHttp: Boolean) {
-            val request = ++generation
-            list.removeAllViews()
-            status.text = "Loading channels…"
-            viewLifecycleOwner.lifecycleScope.launch {
-                try {
-                    fun renderChannels(channels: List<Channel>) {
-                    if (channels.isEmpty()) { status.text = "No compatible channels found. HTTP streams require explicit consent."; return }
-                    status.text = "${channels.size} channels"
-                    channels.forEach { channel ->
-                        list.addView(Button(context).apply {
-                            text = channel.name
-                            setOnClickListener {
-                                stopPlayback()
-                                val video = VideoView(context)
-                                player = video
-                                scroll.visibility = View.GONE
-                                fields.visibility = View.GONE
-                                toggle.visibility = View.GONE
-                                load.visibility = View.GONE
-                                clear.visibility = View.GONE
-                                root.addView(video,  root.childCount - 1, LinearLayout.LayoutParams(-1, 0, 1f))
-                                stop.visibility = View.VISIBLE
-                                status.text = channel.name
-                                video.setOnErrorListener { _, _, _ ->
-                                    status.text = "Unable to play this channel."
-                                    stopPlayback(); stop.visibility = View.GONE
-                                    true
-                                }
-                                video.setVideoURI(Uri.parse(channel.uri))
-                                video.start()
-                                stop.requestFocus()
-                            }
-                        })
-                    }
-                    list.getChildAt(0)?.requestFocus()
-                    }
-                    if (useXtream) {
-                        status.text = "Checking account and loading categories…"
-                        val categories = withContext(Dispatchers.IO) { readCategories(source, allowHttp) }
-                        if (request != generation) return@launch
-                        if (categories.isEmpty()) throw SourceError("No live TV categories returned.")
-                        save(source)
-                        fun showCategories() {
-                            list.removeAllViews()
-                            status.text = "Select a category (" + categories.size + ")"
-                            categories.forEach { category ->
-                                list.addView(Button(context).apply {
-                                    text = category.name
-                                    setOnClickListener {
-                                        list.removeAllViews()
-                                        status.text = "Loading " + category.name + "…"
-                                        viewLifecycleOwner.lifecycleScope.launch {
-                                            try {
-                                                val channels = withContext(Dispatchers.IO) {
-                                                    readXtreamChannels(source, category.id, allowHttp)
-                                                }
-                                                if (request != generation) return@launch
-                                                list.addView(Button(context).apply {
-                                                    text = "Back to categories"
-                                                    setOnClickListener { showCategories() }
-                                                })
-                                                renderChannels(channels)
-                                            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
-                                            catch (e: Exception) {
-                                                if (request == generation) {
-                                                    showCategories()
-                                                    status.text = diagnostic(e)
-                                                }
-                                                Log.w("RedvueIPTV", diagnostic(e))
-                                            }
-                                        }
-                                    }
-                                })
-                            }
-                            list.getChildAt(0)?.requestFocus()
-                        }
-                        showCategories()
-                    } else {
-                        val channels = withContext(Dispatchers.IO) { readChannels(source, allowHttp) }
-                        if (request != generation) return@launch
-                        if (channels.isNotEmpty()) save(source)
-                        renderChannels(channels)
-                    }
-                } catch (e: kotlinx.coroutines.CancellationException) { throw e }
-                catch (e: Exception) {
-                    if (request == generation) status.text = diagnostic(e)
-                    Log.w("RedvueIPTV", diagnostic(e))
-                }
-            }
-            }
             AlertDialog.Builder(context)
                 .setTitle("Connection security")
-                .setMessage("HTTPS is recommended. Allowing HTTP means playlist requests and stream URLs may transmit credentials without encryption. Only use trusted, authorised sources.")
-                .setPositiveButton("Allow HTTP") { _, _ -> loadPlaylist(true) }
+                .setMessage("HTTPS is recommended. HTTP may transmit your subscription credentials without encryption. Only use trusted, authorised sources.")
+                .setPositiveButton("Allow HTTP") { _, _ -> connect(source, useXtream, true) }
                 .setNegativeButton("HTTPS only") { _, _ ->
-                    if (Uri.parse(source).scheme.equals("https", true)) loadPlaylist(false)
+                    if (Uri.parse(source).scheme.equals("https", true)) connect(source, useXtream, false)
                     else status.text = "HTTP connection cancelled."
                 }
                 .setNeutralButton("Cancel", null)
                 .show()
         }
-        load.requestFocus()
+        if (savedSource.isNotBlank() && prefs.contains("http_consent") && isWebUrl(savedSource)) {
+            val allow = prefs.getBoolean("http_consent", false)
+            val source = if (xtream && previous.lastPathSegment == "get.php") previous.buildUpon()
+                .path(previous.path.orEmpty().substringBeforeLast("/") + "/player_api.php")
+                .clearQuery().appendQueryParameter("username", previous.getQueryParameter("username"))
+                .appendQueryParameter("password", previous.getQueryParameter("password")).build().toString() else savedSource
+            root.post {
+                if (view === root) connect(source, xtream, allow)
+            }
+        } else load.requestFocus()
         return root
     }
 
@@ -371,11 +515,13 @@ class PersonalLiveTvFragment : Fragment() {
     }
 
     override fun onStop() {
-        player?.pause()
+        playbackDialog?.dismiss()
         super.onStop()
     }
     override fun onDestroyView() {
         generation++
+        playbackDialog?.dismiss()
+        playbackDialog = null
         player?.stopPlayback()
         player = null
         super.onDestroyView()
