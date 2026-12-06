@@ -283,7 +283,7 @@ class PersonalLiveTvFragment : Fragment() {
         }
         val previewTitle = label("LIVE PREVIEW", 12f, muted).apply {
             letterSpacing = 0.12f
-            setPadding(0, dp(6), 0, dp(12))
+            setPadding(0, dp(2), 0, dp(6))
         }
         val previewSlot = FrameLayout(context).apply {
             background = rounded(Color.rgb(5, 5, 7), 8, border)
@@ -293,23 +293,16 @@ class PersonalLiveTvFragment : Fragment() {
             setPadding(dp(8), 0, dp(8), 0)
         }
         previewSlot.addView(previewPlaceholder, FrameLayout.LayoutParams(-1, -1))
-        previewSlot.addOnLayoutChangeListener { v, left, _, right, _, _, _, _, _ ->
-            val target = (right - left) * 9 / 16
-            if (target > 0 && v.layoutParams.height != target) {
-                v.layoutParams = v.layoutParams.apply { height = target }
-            }
-        }
-        val previewLive = label("LIVE TV", 12f, accent).apply {
-            letterSpacing = 0.12f
-            setPadding(0, dp(9), 0, dp(4))
-        }
-        val previewName = label("Choose a channel", 22f).apply {
+        // Let the preview use the height left over after the complete EPG
+        // and controls have been measured. The player is aspect-fitted below.
+        val previewName = label("Choose a channel", 18f).apply {
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-            maxLines = 2
+            setPadding(0, dp(6), 0, 0)
+            maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
         }
         val previewHint = label("Press OK to start a live preview.", 12f, muted).apply {
-            setPadding(0, dp(5), 0, dp(7))
+            setPadding(0, dp(2), 0, dp(4))
             maxLines = 2
         }
         val nowTitle = label("", 15f).apply {
@@ -317,7 +310,10 @@ class PersonalLiveTvFragment : Fragment() {
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
         }
-        val nowTime = label("", 11f, muted)
+        val nowTime = label("", 11f, muted).apply {
+            maxLines = 1
+            gravity = Gravity.END
+        }
         val progress = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 1000
             progressTintList = ColorStateList.valueOf(accent)
@@ -329,7 +325,16 @@ class PersonalLiveTvFragment : Fragment() {
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
         }
-        val nextTime = label("", 11f, muted)
+        val nextTime = label("", 11f, muted).apply {
+            maxLines = 1
+            gravity = Gravity.END
+        }
+        fun programmeRow(titleView: TextView, timeView: TextView) = LinearLayout(context).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(titleView, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(timeView, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(8) })
+        }
+        val nextRow = programmeRow(nextTitle, nextTime)
         val guidePanel = column().apply {
             setPadding(dp(9), dp(6), dp(9), dp(6))
             background = rounded(Color.rgb(25, 25, 29), 6, border)
@@ -337,11 +342,12 @@ class PersonalLiveTvFragment : Fragment() {
                 letterSpacing = 0.12f
                 setPadding(0, 0, 0, dp(4))
             })
-            addView(nowTitle)
-            addView(nowTime)
-            addView(progress, LinearLayout.LayoutParams(-1, dp(8)))
-            addView(nextTitle)
-            addView(nextTime)
+            addView(programmeRow(nowTitle, nowTime))
+            addView(progress, LinearLayout.LayoutParams(-1, dp(8)).apply {
+                topMargin = dp(3)
+                bottomMargin = dp(3)
+            })
+            addView(nextRow)
             visibility = View.GONE
         }
         fun showGuideMessage(message: String) {
@@ -349,8 +355,7 @@ class PersonalLiveTvFragment : Fragment() {
             nowTitle.text = message
             nowTime.visibility = View.GONE
             progress.visibility = View.GONE
-            nextTitle.visibility = View.GONE
-            nextTime.visibility = View.GONE
+            nextRow.visibility = View.GONE
         }
         fun formatProgrammeTime(start: Long, end: Long): String {
             val format = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())
@@ -372,29 +377,27 @@ class PersonalLiveTvFragment : Fragment() {
                 nowTime.text = formatProgrammeTime(current.start, current.end)
                 progress.progress = (((now - current.start).toDouble() / (current.end - current.start)) * 1000).toInt().coerceIn(0, 1000)
             }
-            nextTitle.visibility = if (next != null) View.VISIBLE else View.GONE
-            nextTime.visibility = nextTitle.visibility
+            nextRow.visibility = if (next != null) View.VISIBLE else View.GONE
             if (next != null) {
                 nextTitle.text = "Next  •  " + next.title
                 nextTime.text = formatProgrammeTime(next.start, next.end)
             }
         }
-        val watch = button("Watch full screen  ›").apply { isEnabled = false }
+        val watch = button("Watch full screen  ›").apply {
+            isEnabled = false
+            minHeight = dp(34)
+            minimumHeight = dp(34)
+            setPadding(dp(12), dp(4), dp(12), dp(4))
+        }
         val previewPane = column().apply {
-            setPadding(dp(14), dp(10), dp(12), dp(8))
+            setPadding(dp(14), dp(8), dp(12), dp(8))
             background = rounded(Color.rgb(16, 16, 19), 10, border)
             addView(previewTitle)
-            addView(previewSlot, LinearLayout.LayoutParams(-1, dp(140)))
-            addView(previewLive)
+            addView(previewSlot, LinearLayout.LayoutParams(-1, 0, 1f))
             addView(previewName)
             addView(previewHint)
-            addRow(this, watch)
-            // Keep the video fixed while allowing the guide to fit smaller TV layouts.
-            addView(ScrollView(context).apply {
-                isFocusable = false
-                isFocusableInTouchMode = false
-                addView(guidePanel, FrameLayout.LayoutParams(-1, -2))
-            }, LinearLayout.LayoutParams(-1, 0, 1f))
+            addView(guidePanel, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(5) })
+            addView(watch, LinearLayout.LayoutParams(-1, -2))
         }
         val browse = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -574,9 +577,17 @@ class PersonalLiveTvFragment : Fragment() {
             } else if (previewSlot.isShown && previewSlot.width > 0 && previewSlot.height > 0) {
                 decor.getLocationOnScreen(screenLocation)
                 previewSlot.getLocationOnScreen(slotLocation)
-                frame.layoutParams = FrameLayout.LayoutParams(previewSlot.width, previewSlot.height, Gravity.TOP or Gravity.LEFT).apply {
-                    leftMargin = slotLocation[0] - screenLocation[0]
-                    topMargin = slotLocation[1] - screenLocation[1]
+                val width = minOf(previewSlot.width, previewSlot.height * 16 / 9).coerceAtLeast(1)
+                val height = minOf(previewSlot.height, width * 9 / 16).coerceAtLeast(1)
+                val left = slotLocation[0] - screenLocation[0] + (previewSlot.width - width) / 2
+                val top = slotLocation[1] - screenLocation[1] + (previewSlot.height - height) / 2
+                val existing = frame.layoutParams as? FrameLayout.LayoutParams
+                if (existing == null || existing.width != width || existing.height != height ||
+                    existing.leftMargin != left || existing.topMargin != top) {
+                    frame.layoutParams = FrameLayout.LayoutParams(width, height, Gravity.TOP or Gravity.LEFT).apply {
+                        leftMargin = left
+                        topMargin = top
+                    }
                 }
             }
         }
