@@ -15,6 +15,10 @@ import android.graphics.Color
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.widget.ImageView
+import android.widget.ProgressBar
+import android.content.res.ColorStateList
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import android.widget.Toast
 import android.util.LruCache
 import kotlinx.coroutines.Job
@@ -58,6 +62,7 @@ class PersonalLiveTvFragment : Fragment() {
     private val logoCache = LruCache<String, Bitmap>(96)
     private val logoSlots = Semaphore(3)
     private data class Category(val id: String, val name: String)
+    private data class Programme(val title: String, val start: Long, val end: Long)
     private class SourceError(message: String) : IOException(message)
     private fun key(): SecretKey {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
@@ -296,15 +301,83 @@ class PersonalLiveTvFragment : Fragment() {
         }
         val previewLive = label("LIVE TV", 12f, accent).apply {
             letterSpacing = 0.12f
-            setPadding(0, dp(17), 0, dp(7))
+            setPadding(0, dp(9), 0, dp(4))
         }
         val previewName = label("Choose a channel", 22f).apply {
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             maxLines = 2
             ellipsize = android.text.TextUtils.TruncateAt.END
         }
-        val previewHint = label("Press OK to start a live preview.", 13f, muted).apply {
-            setPadding(0, dp(9), 0, dp(14))
+        val previewHint = label("Press OK to start a live preview.", 12f, muted).apply {
+            setPadding(0, dp(5), 0, dp(7))
+            maxLines = 2
+        }
+        val nowTitle = label("", 15f).apply {
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }
+        val nowTime = label("", 11f, muted)
+        val progress = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 1000
+            progressTintList = ColorStateList.valueOf(accent)
+            progressBackgroundTintList = ColorStateList.valueOf(border)
+            isFocusable = false
+            visibility = View.GONE
+        }
+        val nextTitle = label("", 13f).apply {
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }
+        val nextTime = label("", 11f, muted)
+        val guidePanel = column().apply {
+            setPadding(dp(9), dp(6), dp(9), dp(6))
+            background = rounded(Color.rgb(25, 25, 29), 6, border)
+            addView(label("NOW & NEXT", 10f, accent).apply {
+                letterSpacing = 0.12f
+                setPadding(0, 0, 0, dp(4))
+            })
+            addView(nowTitle)
+            addView(nowTime)
+            addView(progress, LinearLayout.LayoutParams(-1, dp(8)))
+            addView(nextTitle)
+            addView(nextTime)
+            visibility = View.GONE
+        }
+        fun showGuideMessage(message: String) {
+            guidePanel.visibility = View.VISIBLE
+            nowTitle.text = message
+            nowTime.visibility = View.GONE
+            progress.visibility = View.GONE
+            nextTitle.visibility = View.GONE
+            nextTime.visibility = View.GONE
+        }
+        fun formatProgrammeTime(start: Long, end: Long): String {
+            val format = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())
+            return format.format(java.util.Date(start * 1000)) + " – " + format.format(java.util.Date(end * 1000))
+        }
+        fun renderGuide(programmes: List<Programme>) {
+            val now = System.currentTimeMillis() / 1000
+            val current = programmes.firstOrNull { it.start <= now && now < it.end }
+            val next = programmes.firstOrNull { it.start >= (current?.end ?: now + 1) }
+            if (current == null && next == null) {
+                showGuideMessage("No programme information")
+                return
+            }
+            guidePanel.visibility = View.VISIBLE
+            nowTitle.text = if (current != null) current.title else "No current listing"
+            nowTime.visibility = if (current != null) View.VISIBLE else View.GONE
+            progress.visibility = nowTime.visibility
+            if (current != null) {
+                nowTime.text = formatProgrammeTime(current.start, current.end)
+                progress.progress = (((now - current.start).toDouble() / (current.end - current.start)) * 1000).toInt().coerceIn(0, 1000)
+            }
+            nextTitle.visibility = if (next != null) View.VISIBLE else View.GONE
+            nextTime.visibility = nextTitle.visibility
+            if (next != null) {
+                nextTitle.text = "Next  •  " + next.title
+                nextTime.text = formatProgrammeTime(next.start, next.end)
+            }
         }
         val watch = button("Watch full screen  ›").apply { isEnabled = false }
         val previewPane = column().apply {
@@ -316,6 +389,12 @@ class PersonalLiveTvFragment : Fragment() {
             addView(previewName)
             addView(previewHint)
             addRow(this, watch)
+            // Keep the video fixed while allowing the guide to fit smaller TV layouts.
+            addView(ScrollView(context).apply {
+                isFocusable = false
+                isFocusableInTouchMode = false
+                addView(guidePanel, FrameLayout.LayoutParams(-1, -2))
+            }, LinearLayout.LayoutParams(-1, 0, 1f))
         }
         val browse = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -542,7 +621,43 @@ class PersonalLiveTvFragment : Fragment() {
         val positionListener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> placePlayer() }
         previewSlot.addOnLayoutChangeListener(positionListener)
         decor.addOnLayoutChangeListener(positionListener)
+        var guideSource: String? = null
+        var guideAllowsHttp = false
+        var guideJob: Job? = null
+        fun loadGuide(channel: Channel) {
+            guideJob?.cancel()
+            val source = guideSource
+            val streamId = Uri.parse(channel.uri).lastPathSegment?.substringBeforeLast('.')?.takeIf { it.isNotBlank() }
+            if (source == null || streamId == null) {
+                showGuideMessage("Programme guide unavailable")
+                return
+            }
+            val allowHttp = guideAllowsHttp
+            showGuideMessage("Loading programme guide…")
+            guideJob = viewLifecycleOwner.lifecycleScope.launch {
+                while (isActive && currentChannel?.uri == channel.uri) {
+                    val programmes = try {
+                        withContext(Dispatchers.IO) { readShortEpg(source, streamId, allowHttp) }
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        emptyList()
+                    }
+                    if (!isActive || currentChannel?.uri != channel.uri) break
+                    renderGuide(programmes)
+                    // Refresh the bar and roll over to the next listing without
+                    // restarting video; fetch fresh listings every five minutes.
+                    repeat(10) {
+                        delay(30_000)
+                        if (isActive && currentChannel?.uri == channel.uri) renderGuide(programmes)
+                    }
+                }
+            }
+        }
         fun stopPreview() {
+            guideJob?.cancel()
+            guideJob = null
+            guidePanel.visibility = View.GONE
             back.isEnabled = false
             leaveFullScreen()
             overlay.removeCallbacks(hideOverlay)
@@ -631,6 +746,7 @@ class PersonalLiveTvFragment : Fragment() {
             watch.isEnabled = true
             video.setVideoURI(Uri.parse(channel.uri))
             video.start()
+            loadGuide(channel)
         }
         val detachListener = object : View.OnAttachStateChangeListener {
             override fun onViewAttachedToWindow(v: View) = Unit
@@ -856,6 +972,7 @@ class PersonalLiveTvFragment : Fragment() {
         fun connect(source: String, useXtream: Boolean, allowHttp: Boolean) {
             val request = ++generation
             connectedSource = null
+            guideSource = null
             openCategoryManager = null
             openFavourites = null
             clearLogoRows()
@@ -885,6 +1002,8 @@ class PersonalLiveTvFragment : Fragment() {
                         connectedSource = source
                         connectedXtream = useXtream
                         connectedHttp = allowHttp
+                        guideSource = source
+                        guideAllowsHttp = allowHttp
                         loadPersonalisation(source, allowHttp)
                         var selection = 0
                         val preferred = prefs.getString("last_category_" + scope, null) ?: prefs.getString("last_category", null)
@@ -1308,15 +1427,19 @@ class PersonalLiveTvFragment : Fragment() {
             "HTTP blocked by Android network policy." else "Request failed (" + e.javaClass.simpleName + ")."
     }
 
-    private fun api(source: String, action: String?, category: String?, allowHttp: Boolean): String {
+    private fun api(source: String, action: String?, category: String?, allowHttp: Boolean, streamId: String? = null): String {
         val builder = Uri.parse(source).buildUpon()
         if (action != null) builder.appendQueryParameter("action", action)
         if (category != null) builder.appendQueryParameter("category_id", category)
+        if (streamId != null) {
+            builder.appendQueryParameter("stream_id", streamId)
+            builder.appendQueryParameter("limit", "6")
+        }
         val uri = builder.build()
         if (!allowHttp && !uri.scheme.equals("https", true)) throw SourceError("HTTP requires consent.")
         val connection = URL(uri.toString()).openConnection() as HttpURLConnection
-        connection.connectTimeout = 20000
-        connection.readTimeout = 30000
+        connection.connectTimeout = if (streamId != null) 6000 else 20000
+        connection.readTimeout = if (streamId != null) 8000 else 30000
         connection.instanceFollowRedirects = false
         connection.setRequestProperty("Accept", "application/json")
         val stage = action ?: "Authentication"
@@ -1335,6 +1458,36 @@ class PersonalLiveTvFragment : Fragment() {
                 result.toString()
             }
         } finally { connection.disconnect() }
+    }
+
+    private fun epgTitle(raw: String): String {
+        val value = raw.trim()
+        val decoded = runCatching {
+            val bytes = Base64.decode(value, Base64.DEFAULT)
+            val text = Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString().trim()
+            text.takeIf { it.isNotBlank() && it.none { c -> c.isISOControl() } }
+        }.getOrNull()
+        return (decoded ?: value).take(180)
+    }
+
+    private fun readShortEpg(source: String, streamId: String, allowHttp: Boolean): List<Programme> {
+        val data = JSONObject(api(source, "get_short_epg", null, allowHttp, streamId))
+        val rows = data.optJSONArray("epg_listings") ?: return emptyList()
+        fun timestamp(row: JSONObject, vararg keys: String): Long {
+            for (key in keys) {
+                val number = row.optString(key).toLongOrNull() ?: continue
+                val seconds = if (number > 100_000_000_000L) number / 1000 else number
+                if (seconds in 946684800L..4102444800L) return seconds
+            }
+            return 0
+        }
+        return (0 until minOf(rows.length(), 100)).mapNotNull { index ->
+            val row = rows.optJSONObject(index) ?: return@mapNotNull null
+            val start = timestamp(row, "start_timestamp", "start")
+            val end = timestamp(row, "stop_timestamp", "end_timestamp", "end")
+            val title = epgTitle(row.optString("title"))
+            if (start == 0L || end <= start || title.isBlank()) null else Programme(title, start, end)
+        }.distinct().sortedBy { it.start }
     }
 
     private fun readCategories(source: String, allowHttp: Boolean): List<Category> {
