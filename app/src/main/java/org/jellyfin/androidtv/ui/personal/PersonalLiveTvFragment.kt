@@ -562,7 +562,9 @@ class PersonalLiveTvFragment : Fragment() {
             setPadding(0, dp(8), 0, dp(9))
         }
         overlay.addView(overlayName)
-        overlay.addView(label("Back to live preview", 13f, muted))
+        val overlayStatus = label("", 14f, muted).apply { setPadding(0, 0, 0, dp(6)) }
+        overlay.addView(overlayStatus)
+        overlay.addView(label("↑ ↓  Change channel   •   OK  Info   •   Back  Live preview", 13f, muted))
         overlay.visibility = View.GONE
         val hideOverlay = Runnable { overlay.visibility = View.GONE }
         fun reveal() {
@@ -692,72 +694,141 @@ class PersonalLiveTvFragment : Fragment() {
             if (view === root) requireActivity().onBackPressedDispatcher.addCallback(viewLifecycleOwner, back)
         }
         watch.setOnClickListener { enterFullScreen() }
-        fun play(channel: Channel, selected: View) {
-            if (currentChannel == channel && playerFrame != null) {
-                selectedRow = selected
-                selected.isSelected = true
-                enterFullScreen()
-                return
-            }
-            stopPreview()
+        // Replace only the video when tuning a different channel. The window,
+        // full-screen focus, overlay and immersive flags stay in place.
+        fun tune(channel: Channel, selected: View, frame: FrameLayout) {
+            guideJob?.cancel()
+            guideJob = null
+            val previousVideo = player
+            player = null
+            previousVideo?.stopPlayback()
+            previousVideo?.let { frame.removeView(it) }
+            selectedRow?.isSelected = false
             currentChannel = channel
             selectedRow = selected
             selected.isSelected = true
             previewName.text = channel.name
             previewHint.text = "Connecting to live stream…"
             overlayName.text = channel.name
+            val number = channels.indexOfChild(selected)
+            overlayStatus.text = if (number >= 0) "Channel " + (number + 1) + "  •  Connecting…" else "Connecting…"
+            val video = VideoView(context).apply {
+                keepScreenOn = true
+                isFocusable = false
+                isFocusableInTouchMode = false
+            }
+            frame.addView(video, 0, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
+            fun playbackFailed(message: String) {
+                if (player !== video) return
+                if (fullScreen && playerFrame === frame) {
+                    // A broken stream must not trap the viewer or leave full screen.
+                    player = null
+                    video.stopPlayback()
+                    frame.removeView(video)
+                    overlayStatus.text = message + "  •  OK to retry"
+                    previewHint.text = message + ". Select the channel to retry."
+                    reveal()
+                    overlay.removeCallbacks(hideOverlay)
+                    frame.requestFocus()
+                } else {
+                    stopPreview()
+                    previewName.text = channel.name
+                    previewHint.text = message + ". Select the channel to retry."
+                    if (selected.isAttachedToWindow) selected.requestFocus()
+                }
+            }
+            video.setOnPreparedListener {
+                if (player === video) {
+                    previewHint.text = "Press OK again to watch full screen."
+                    overlayStatus.text = if (number >= 0) "Channel " + (number + 1) else "Live TV"
+                }
+            }
+            video.setOnErrorListener { _, _, _ ->
+                playbackFailed("Unable to play")
+                true
+            }
+            video.setOnCompletionListener { playbackFailed("Stream ended") }
+            player = video
+            watch.isEnabled = true
+            if (fullScreen) reveal()
+            video.setVideoURI(Uri.parse(channel.uri))
+            video.start()
+            loadGuide(channel)
+        }
+        fun switchChannel(step: Int) {
+            val frame = playerFrame ?: return
+            val rows = (0 until channels.childCount).mapNotNull { index ->
+                val row = channels.getChildAt(index)
+                val channel = row.tag as? Channel ?: return@mapNotNull null
+                channel to row
+            }
+            if (rows.isEmpty()) {
+                reveal()
+                return
+            }
+            val index = rows.indexOfFirst { it.second === selectedRow }.takeIf { it >= 0 }
+                ?: rows.indexOfFirst { it.first.uri == currentChannel?.uri }
+            val next = if (index < 0) (if (step > 0) 0 else rows.lastIndex) else index + step
+            if (next !in rows.indices) {
+                reveal()
+                return
+            }
+            val (channel, row) = rows[next]
+            tune(channel, row, frame)
+        }
+        fun play(channel: Channel, selected: View) {
+            val existing = playerFrame
+            if (currentChannel?.uri == channel.uri && existing != null) {
+                selectedRow?.isSelected = false
+                selectedRow = selected
+                selected.isSelected = true
+                if (player == null) tune(channel, selected, existing)
+                else enterFullScreen()
+                return
+            }
+            stopPreview()
             val frame = FrameLayout(context).apply {
                 setBackgroundColor(Color.BLACK)
                 descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
                 isFocusable = false
                 isClickable = false
             }
-            val video = VideoView(context).apply {
-                keepScreenOn = true
-                isFocusable = false
-                isFocusableInTouchMode = false
-            }
-            frame.addView(video, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
             frame.addView(overlay, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
             frame.setOnKeyListener { _, keyCode, event ->
                 if (!fullScreen) false
-                else if (keyCode == KeyEvent.KEYCODE_BACK) {
-                    if (event.action == KeyEvent.ACTION_UP) back.handleOnBackPressed()
-                    true
-                } else if (keyCode in listOf(KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER,
-                        KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN,
-                        KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT)) {
-                    if (event.action == KeyEvent.ACTION_DOWN) reveal()
-                    true
-                } else false
-            }
-            video.setOnPreparedListener {
-                if (player === video) previewHint.text = "Press OK again to watch full screen."
-            }
-            video.setOnErrorListener { _, what, extra ->
-                if (player === video) {
-                    stopPreview()
-                    previewName.text = channel.name
-                    previewHint.text = "Unable to play (" + what + "/" + extra + "). Select the channel to retry."
-                    if (selected.isAttachedToWindow) selected.requestFocus()
-                }
-                true
-            }
-            video.setOnCompletionListener {
-                if (player === video) {
-                    stopPreview()
-                    previewName.text = channel.name
-                    previewHint.text = "Stream ended. Select the channel to retry."
+                else when (keyCode) {
+                    KeyEvent.KEYCODE_BACK -> {
+                        if (event.action == KeyEvent.ACTION_UP) back.handleOnBackPressed()
+                        true
+                    }
+                    KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_CHANNEL_UP,
+                    KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_CHANNEL_DOWN -> {
+                        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                            val step = if (keyCode == KeyEvent.KEYCODE_DPAD_UP || keyCode == KeyEvent.KEYCODE_CHANNEL_UP) -1 else 1
+                            switchChannel(step)
+                        }
+                        true
+                    }
+                    KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
+                        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                            val active = currentChannel
+                            val row = selectedRow
+                            if (player == null && active != null && row != null) tune(active, row, frame)
+                            else reveal()
+                        }
+                        true
+                    }
+                    KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                        if (event.action == KeyEvent.ACTION_DOWN) reveal()
+                        true
+                    }
+                    else -> false
                 }
             }
             playerFrame = frame
-            player = video
             decor.addView(frame, FrameLayout.LayoutParams(1, 1))
             placePlayer()
-            watch.isEnabled = true
-            video.setVideoURI(Uri.parse(channel.uri))
-            video.start()
-            loadGuide(channel)
+            tune(channel, selected, frame)
         }
         val detachListener = object : View.OnAttachStateChangeListener {
             override fun onViewAttachedToWindow(v: View) = Unit
@@ -901,9 +972,10 @@ class PersonalLiveTvFragment : Fragment() {
                     setPadding(dp(12), dp(8), dp(12), dp(8))
                     minimumHeight = dp(56)
                     contentDescription = channel.name
-                    isSelected = currentChannel == channel
+                    tag = channel
+                    isSelected = currentChannel?.uri == channel.uri
                 }
-                if (currentChannel == channel) selectedRow = item
+                if (currentChannel?.uri == channel.uri) selectedRow = item
                 val number = label((index + 1).toString().padStart(2, '0'), 13f, muted).apply {
                     gravity = Gravity.CENTER
                 }
