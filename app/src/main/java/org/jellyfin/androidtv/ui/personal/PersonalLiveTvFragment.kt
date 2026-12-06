@@ -227,6 +227,16 @@ class PersonalLiveTvFragment : Fragment() {
         val channels = column()
         val categoryScroll = scrollFor(categories)
         val channelScroll = scrollFor(channels)
+        // Keep D-pad movement inside each list rather than letting ScrollView page-scroll.
+        listOf(categories, channels).forEach {
+            it.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
+            it.isFocusable = false
+        }
+        listOf(categoryScroll, channelScroll).forEach {
+            it.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
+            it.isFocusable = false
+            it.isFocusableInTouchMode = false
+        }
         val categoryHeading = label("CATEGORIES", 12f, muted).apply {
             letterSpacing = 0.12f
             setPadding(dp(10), dp(6), 0, dp(14))
@@ -305,12 +315,82 @@ class PersonalLiveTvFragment : Fragment() {
             visibility = View.GONE
         }
         root.addView(footer)
+
+        var lastCategoryFocus: View? = null
+        var lastChannelFocus: View? = null
+        fun preferredRow(list: LinearLayout, remembered: View?): View? {
+            if (remembered != null && remembered.parent === list && remembered.isShown) return remembered
+            return (0 until list.childCount).map { list.getChildAt(it) }.firstOrNull { it.isSelected }
+                ?: list.getChildAt(0)
+        }
+        fun keepVisible(row: View, list: LinearLayout, scroll: ScrollView) {
+            if (row.parent !== list || !row.hasFocus()) return
+            val bounds = android.graphics.Rect()
+            row.getDrawingRect(bounds)
+            scroll.offsetDescendantRectToMyCoords(row, bounds)
+            val top = scroll.scrollY + scroll.paddingTop
+            val bottom = scroll.scrollY + scroll.height - scroll.paddingBottom
+            val delta = when {
+                bounds.top < top -> bounds.top - top
+                bounds.bottom > bottom -> bounds.bottom - bottom
+                else -> 0
+            }
+            if (delta != 0) scroll.scrollBy(0, delta)
+        }
+        fun wireRowNavigation(row: View, list: LinearLayout, scroll: ScrollView) {
+            row.id = View.generateViewId()
+            row.isFocusable = true
+            row.isFocusableInTouchMode = false
+            row.setOnFocusChangeListener { _, focused ->
+                if (focused) {
+                    if (list === categories) lastCategoryFocus = row else lastChannelFocus = row
+                    row.post { keepVisible(row, list, scroll) }
+                }
+            }
+            row.setOnKeyListener { _, key, event ->
+                val handled = key == KeyEvent.KEYCODE_DPAD_UP || key == KeyEvent.KEYCODE_DPAD_DOWN ||
+                    key == KeyEvent.KEYCODE_DPAD_LEFT || key == KeyEvent.KEYCODE_DPAD_RIGHT
+                if (!handled) {
+                    false
+                } else {
+                    if (event.action == KeyEvent.ACTION_DOWN) {
+                        val index = list.indexOfChild(row)
+                        val next = when (key) {
+                            KeyEvent.KEYCODE_DPAD_UP -> if (index > 0) list.getChildAt(index - 1) else settings
+                            KeyEvent.KEYCODE_DPAD_DOWN -> if (index + 1 < list.childCount) list.getChildAt(index + 1) else row
+                            KeyEvent.KEYCODE_DPAD_LEFT -> if (list === channels && sidebar.isShown)
+                                preferredRow(categories, lastCategoryFocus) else row
+                            KeyEvent.KEYCODE_DPAD_RIGHT -> if (list === categories)
+                                preferredRow(channels, lastChannelFocus) else if (watch.isEnabled) watch else row
+                            else -> row
+                        }
+                        next?.requestFocus()
+                    }
+                    true
+                }
+            }
+        }
         fun showSetup(show: Boolean) {
             if (show) releasePreview?.invoke()
             setupScroll.visibility = if (show) View.VISIBLE else View.GONE
             browse.visibility = if (show) View.GONE else View.VISIBLE
             footer.visibility = browse.visibility
             settings.text = if (show && categories.childCount + channels.childCount > 0) "Back to TV" else "Subscription"
+        }
+        settings.setOnKeyListener { _, key, event ->
+            if (key == KeyEvent.KEYCODE_DPAD_DOWN && browse.isShown) {
+                if (event.action == KeyEvent.ACTION_DOWN) {
+                    (preferredRow(categories, lastCategoryFocus)?.takeIf { sidebar.isShown }
+                        ?: preferredRow(channels, lastChannelFocus))?.requestFocus()
+                }
+                true
+            } else false
+        }
+        watch.setOnKeyListener { _, key, event ->
+            if (key == KeyEvent.KEYCODE_DPAD_LEFT) {
+                if (event.action == KeyEvent.ACTION_DOWN) preferredRow(channels, lastChannelFocus)?.requestFocus()
+                true
+            } else false
         }
         settings.setOnClickListener {
             if (setupScroll.visibility != View.VISIBLE) {
@@ -524,6 +604,7 @@ class PersonalLiveTvFragment : Fragment() {
         root.addOnAttachStateChangeListener(detachListener)
         fun renderChannels(items: List<Channel>) {
             channels.removeAllViews()
+            lastChannelFocus = null
             channelScroll.scrollTo(0, 0)
             status.text = if (items.isEmpty()) "No compatible channels found." else "Subscription connected"
             channelSubheading.text = items.size.toString() + " channels"
@@ -532,6 +613,7 @@ class PersonalLiveTvFragment : Fragment() {
                     gravity = Gravity.CENTER_VERTICAL
                     isFocusable = true
                     isClickable = true
+                    descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
                     background = focusBackground()
                     setPadding(dp(12), dp(8), dp(12), dp(8))
                     minimumHeight = dp(56)
@@ -553,6 +635,7 @@ class PersonalLiveTvFragment : Fragment() {
                 item.addView(playIcon, LinearLayout.LayoutParams(dp(25), dp(36)))
                 item.setOnClickListener { play(channel, item) }
                 addRow(channels, item)
+                wireRowNavigation(item, channels, channelScroll)
             }
         }
 
@@ -560,6 +643,10 @@ class PersonalLiveTvFragment : Fragment() {
             val request = ++generation
             releasePreview?.invoke()
             categories.removeAllViews(); channels.removeAllViews()
+            lastCategoryFocus = null
+            lastChannelFocus = null
+            categoryScroll.scrollTo(0, 0)
+            channelScroll.scrollTo(0, 0)
             channelHeading.text = "Connecting…"
             channelSubheading.text = "Loading your channel catalogue"
             status.text = "Connecting…"
@@ -608,6 +695,7 @@ class PersonalLiveTvFragment : Fragment() {
                                 }
                             }
                             addRow(categories, item)
+                            wireRowNavigation(item, categories, categoryScroll)
                             if (category.id == preferred) initial = item
                         }
                         showSetup(false)
