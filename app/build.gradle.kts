@@ -15,7 +15,7 @@ android {
 
 		// Release version
 		applicationId = namespace
-		versionName = project.getVersionName("1.0.4")
+		versionName = project.getVersionName("1.0.5")
 		versionCode = getVersionCode(versionName!!)
 	}
 

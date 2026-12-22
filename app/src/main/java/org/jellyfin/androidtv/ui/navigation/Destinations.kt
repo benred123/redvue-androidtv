@@ -13,6 +13,8 @@ import org.jellyfin.androidtv.ui.browsing.GenericFolderFragment
 import org.jellyfin.androidtv.ui.browsing.SuggestedMoviesFragment
 import org.jellyfin.androidtv.ui.home.HomeFragment
 import org.jellyfin.androidtv.ui.library.MyLibraryFragment
+import org.jellyfin.androidtv.ui.franchises.FranchiseCollectionsFragment
+import org.jellyfin.androidtv.ui.franchises.FranchiseDetailFragment
 import org.jellyfin.androidtv.ui.itemdetail.FullDetailsFragment
 import org.jellyfin.androidtv.ui.itemdetail.ItemListFragment
 import org.jellyfin.androidtv.ui.itemdetail.MusicFavoritesListFragment
@@ -35,6 +37,10 @@ object Destinations {
 	// General
 	val home = fragmentDestination<HomeFragment>()
 	val myLibrary = fragmentDestination<MyLibraryFragment>()
+	val franchiseCollections = fragmentDestination<FranchiseCollectionsFragment>()
+	fun franchise(id: String) = fragmentDestination<FranchiseDetailFragment> {
+		putString(FranchiseDetailFragment.EXTRA_FRANCHISE, id)
+	}
 	fun search(query: String? = null) = fragmentDestination<SearchFragment> {
 		putString(SearchFragment.EXTRA_QUERY, query)
 	}

@@ -230,7 +230,7 @@ private fun MyLibraryContent(
 }
 
 @Composable
-private fun LibraryPoster(item: BaseItemDto, api: ApiClient, onClick: () -> Unit) {
+internal fun LibraryPoster(item: BaseItemDto, api: ApiClient, onClick: () -> Unit) {
     val shape = RoundedCornerShape(8.dp)
     val poster = item.itemImages[ImageType.PRIMARY]
     val title = item.name?.takeIf { it.isNotBlank() } ?: "Untitled"

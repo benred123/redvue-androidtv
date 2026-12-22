@@ -57,6 +57,7 @@ enum class MainToolbarActiveButton {
 	User,
 	Home,
 	MyLibrary,
+	Collections,
 	Search,
 
 	None,
@@ -168,11 +169,19 @@ private fun MainToolbar(
 						contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
 						content = { Text("My Library") },
 					)
-					for (view in views.filter { it.collectionType in setOf(CollectionType.MOVIES, CollectionType.TVSHOWS, CollectionType.BOXSETS, CollectionType.LIVETV) }) {
+					Button(
+						onClick = {
+							if (activeButton != MainToolbarActiveButton.Collections)
+								navigationRepository.navigate(Destinations.franchiseCollections)
+						},
+						colors = if (activeButton == MainToolbarActiveButton.Collections) activeButtonColors else ButtonDefaults.colors(),
+						contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
+						content = { Text("Collections") },
+					)
+					for (view in views.filter { it.collectionType in setOf(CollectionType.MOVIES, CollectionType.TVSHOWS, CollectionType.LIVETV) }) {
 						val label = when (view.collectionType) {
 							CollectionType.MOVIES -> "Movies"
 							CollectionType.TVSHOWS -> "Shows"
-							CollectionType.BOXSETS -> "Collections"
 							else -> "REDVUE Channels"
 						}
 						Button(
