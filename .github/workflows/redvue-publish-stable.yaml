@@ -20,8 +20,8 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      RUN_ID: "47682090663"
-      EXPECTED_SHA: 933f3a9a14fb678b74ab6715b66b7e95c108708e
+      RUN_ID: "51107660929"
+      EXPECTED_SHA: 2490b0b6b8c996a37166a1da9a26ee57e619771e
       TAG: redvue-v1.0.0
     steps:
       - name: Verify tested run and fetch existing and new APKs
@@ -31,7 +31,8 @@ jobs:
           gh api "repos/$GH_REPO/actions/runs/$RUN_ID" | jq -e --arg sha "$EXPECTED_SHA" '.head_sha == $sha and .conclusion == "success"'
           mkdir -p incoming previous publish
           gh run download "$RUN_ID" -n REDVUE-native-APK -D incoming
-          gh release download "$TAG" -p REDVUE.apk -D previous
+          gh release download "$TAG" -p REDVUE.apk -p update.json -D previous
+          jq -e --arg hash "$(sha256sum previous/REDVUE.apk | cut -d ' ' -f 1)" '.versionName == "1.0.1" and .sha256 == $hash' previous/update.json
       - name: Verify package, permanent signing key and version
         shell: bash
         run: |
@@ -66,11 +67,11 @@ jobs:
           test -n "$NEW_VERSION"
           test "$NEW_VERSION" -gt "$OLD_VERSION" || { echo "::error::New APK version must exceed previous"; exit 1; }
           NEW_NAME="$(package_line "$NEW" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")"
-          test "$NEW_NAME" = "1.0.1" || { echo "::error::Unexpected release version $NEW_NAME"; exit 1; }
+          test "$NEW_NAME" = "1.0.2" || { echo "::error::Unexpected release version $NEW_NAME"; exit 1; }
           cp "$NEW" publish/REDVUE.apk
           HASH="$(sha256sum publish/REDVUE.apk | cut -d ' ' -f 1)"
           SIZE="$(stat -c %s publish/REDVUE.apk)"
-          jq -n --arg package "$EXPECTED_PACKAGE" --arg version "$NEW_NAME" --argjson code "$NEW_VERSION" --arg sha "$HASH" --argjson size "$SIZE" --arg notes "Automatic stable update checks, manual check in Settings and verified in-app APK installation. All existing REDVUE features retained." '{packageName:$package,versionName:$version,versionCode:$code,sha256:$sha,size:$size,notes:$notes}' > publish/update.json
+          jq -n --arg package "$EXPECTED_PACKAGE" --arg version "$NEW_NAME" --argjson code "$NEW_VERSION" --arg sha "$HASH" --argjson size "$SIZE" --arg notes "Continue Watching and Next Up refresh when returning to Home, restore rows after they have been empty, and place Next Up above discovery. All existing REDVUE features retained." '{packageName:$package,versionName:$version,versionCode:$code,sha256:$sha,size:$size,notes:$notes}' > publish/update.json
           echo "Verified package $EXPECTED_PACKAGE; version code $OLD_VERSION -> $NEW_VERSION"
           cat publish/update.json
       - name: Preserve previous download and publish tested APK
@@ -78,7 +79,8 @@ jobs:
         run: |
           set -euo pipefail
           cp previous/REDVUE.apk publish/REDVUE-previous.apk
-          gh release upload "$TAG" publish/REDVUE-previous.apk --clobber
+          cp previous/update.json publish/update-previous.json
+          gh release upload "$TAG" publish/REDVUE-previous.apk publish/update-previous.json --clobber
           gh release upload "$TAG" publish/REDVUE.apk --clobber
           mkdir verified
           gh release download "$TAG" -p REDVUE.apk -D verified
