@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -29,6 +30,8 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
+import kotlinx.coroutines.flow.MutableStateFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -102,6 +105,7 @@ private fun FranchiseDirectory(
     onServerCollection: (BaseItemDto) -> Unit,
 ) {
     val first = remember { FocusRequester() }
+    var initialFocusRequested by remember { mutableStateOf(false) }
     // Cache cover lookups, including missing results, for the active view/user.
     val covers = remember(userId) { mutableStateMapOf<String, BaseItemDto?>() }
     Column(Modifier.fillMaxSize().padding(horizontal = 36.dp)) {
@@ -112,7 +116,7 @@ private fun FranchiseDirectory(
         ) {
             Column(Modifier.weight(1f)) {
                 Text("Collections", color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold)
-                Text("Franchises", color = Color(0xFFBBBBBB), fontSize = 14.sp)
+                Text("${franchises.size} franchises", color = Color(0xFFBBBBBB), fontSize = 14.sp)
             }
             serverCollections.forEach { view ->
                 Button(onClick = { onServerCollection(view) }) {
@@ -138,7 +142,10 @@ private fun FranchiseDirectory(
                 )
                 if (franchise == franchises.first()) LaunchedEffect(Unit) {
                     // A lazy grid item now exists and can receive focus.
-                    first.requestFocus()
+                    if (!initialFocusRequested) {
+                        first.requestFocus()
+                        initialFocusRequested = true
+                    }
                 }
             }
         }
@@ -191,16 +198,23 @@ class FranchiseDetailFragment : Fragment() {
     private val userRepository by inject<UserRepository>()
     private val navigation by inject<NavigationRepository>()
     private val repository by lazy { FranchiseRepository(api) }
+    private val resumeEpoch = MutableStateFlow(0)
+
+    override fun onResume() {
+        super.onResume()
+        resumeEpoch.value += 1
+    }
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?) = content {
         val user by userRepository.currentUser.collectAsState()
+        val epoch by resumeEpoch.collectAsState()
         val franchise = remember { franchises.firstOrNull { it.id == arguments?.getString(EXTRA_FRANCHISE) } }
         Column(Modifier.fillMaxSize().background(Color(0xFF090909))) {
             MainToolbar(MainToolbarActiveButton.None)
             val userId = user?.id
             if (userId != null && franchise != null) {
                 key(userId, franchise.id) {
-                    FranchiseDetails(userId, franchise, repository, api) { item ->
+                    FranchiseDetails(userId, franchise, repository, api, epoch) { item ->
                         navigation.navigate(Destinations.itemDetails(item.id))
                     }
                 }
@@ -219,21 +233,31 @@ private fun FranchiseDetails(
     franchise: Franchise,
     repository: FranchiseRepository,
     api: ApiClient,
+    resumeEpoch: Int,
     onOpen: (BaseItemDto) -> Unit,
 ) {
     var refresh by remember { mutableIntStateOf(0) }
+    var lastLoadedRefresh by remember { mutableIntStateOf(-1) }
+    var storyOrder by rememberSaveable { mutableStateOf(false) }
+    var unwatchedOnly by rememberSaveable { mutableStateOf(false) }
     var result by remember(userId, franchise.id) { mutableStateOf<FranchiseResult?>(null) }
     var loading by remember { mutableStateOf(true) }
     val first = remember { FocusRequester() }
 
-    LaunchedEffect(userId, franchise.id, refresh) {
+    LaunchedEffect(userId, franchise.id, refresh, resumeEpoch) {
         loading = true
         try {
-            val next = repository.load(userId, franchise)
-            // A partial network failure must not replace a previously successful collection.
-            result = if (next.incomplete && result != null && result!!.movies.isNotEmpty())
-                result!!.copy(incomplete = true)
-            else next
+            val previous = result
+            if (previous != null && lastLoadedRefresh == refresh && !previous.incomplete && previous.movies.isNotEmpty()) {
+                result = repository.refreshProgress(userId, previous)
+            } else {
+                val next = repository.load(userId, franchise)
+                // A partial network failure must not replace a previously successful collection.
+                result = if (next.incomplete && previous != null && previous.movies.isNotEmpty())
+                    previous.copy(incomplete = true, progressStale = true)
+                else next
+                lastLoadedRefresh = refresh
+            }
         } finally {
             loading = false
         }
@@ -247,13 +271,45 @@ private fun FranchiseDetails(
                 val status = when {
                     loading -> "Checking your Jellyfin catalogue…"
                     result?.incomplete == true -> "${result?.movies?.size ?: 0} matched · Some searches incomplete. Try Refresh."
-                    else -> "${result?.movies?.size ?: 0} matched · Release order"
+                    result?.progressStale == true -> "Watch progress not refreshed. Try Refresh."
+                    else -> "${result?.movies?.size ?: 0} movies in your catalogue"
                 }
                 Text(status, color = Color(0xFFBBBBBB), fontSize = 14.sp)
             }
             Button(onClick = { if (!loading) refresh += 1 }, modifier = Modifier.focusRequester(first)) { Text("Refresh") }
         }
         val movies = result?.movies.orEmpty()
+        val ordered = remember(movies, storyOrder, franchise) { franchise.select(movies, storyOrder) }
+        val progress = collectionProgress(movies.map { it.userData?.played })
+        val nextUnwatched = ordered.firstOrNull { it.userData?.played == false }
+        val visible = if (unwatchedOnly) ordered.filter { it.userData?.played == false } else ordered
+        if (movies.isNotEmpty()) {
+            Column(Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column(Modifier.weight(1f)) {
+                        val progressLabel = if (progress.known == 0) "Watch progress unavailable"
+                            else "${progress.watched}/${progress.total} watched · ${(progress.fraction * 100).toInt()}%" +
+                                (if (progress.known < progress.total) " · ${progress.total - progress.known} unknown" else "")
+                        Text(progressLabel, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        Box(Modifier.fillMaxWidth().padding(top = 6.dp).height(5.dp).clip(RoundedCornerShape(3.dp)).background(Color(0xFF343434))) {
+                            Box(Modifier.fillMaxWidth(progress.fraction).fillMaxHeight().background(Color(0xFFE50914)))
+                        }
+                    }
+                    if (franchise.storyOrder.isNotEmpty()) {
+                        Button(onClick = { storyOrder = !storyOrder }) {
+                            Text(if (storyOrder) "Story order" else "Release order")
+                        }
+                    }
+                    Button(onClick = { unwatchedOnly = !unwatchedOnly }) {
+                        Text(if (unwatchedOnly) "Unwatched only" else "All movies")
+                    }
+                    if (nextUnwatched != null) {
+                        Button(onClick = { onOpen(nextUnwatched) }) { Text("Next unwatched") }
+                    }
+                }
+            }
+        }
         if (movies.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text(when {
@@ -261,6 +317,10 @@ private fun FranchiseDetails(
                     result?.incomplete == true -> "Couldn't finish searching. Select Refresh to try again."
                     else -> "No matching films found in your Jellyfin movie catalogue."
                 }, color = Color.White, fontSize = 16.sp)
+            }
+        } else if (visible.isEmpty()) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text(if (progress.known == progress.total) "All movies watched!" else "No confirmed unwatched movies.", color = Color.White)
             }
         } else {
             LazyVerticalGrid(
@@ -270,8 +330,8 @@ private fun FranchiseDetails(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                items(movies, key = { it.id.toString() }) { item ->
-                    LibraryPoster(item, api, onClick = { onOpen(item) })
+                items(visible, key = { it.id.toString() }) { item ->
+                    LibraryPoster(item, api, showWatched = true, onClick = { onOpen(item) })
                 }
             }
         }

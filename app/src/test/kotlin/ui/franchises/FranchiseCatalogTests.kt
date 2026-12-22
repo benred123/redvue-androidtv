@@ -12,6 +12,34 @@ class FranchiseCatalogTests : FunSpec({
             group.films.map { it.year } shouldBe group.films.map { it.year }.sorted()
         }
     }
+    test("all requested franchises are in the supplied order and existing extras survive") {
+        franchises.map { it.id } shouldBe listOf(
+            "mcu", "spider", "starwars", "wizarding-world", "avengers", "bond", "wizarding",
+            "xmen", "fast", "dceu", "batman", "jurassic", "avatar", "minions", "middleearth",
+            "transformers", "mission", "pirates", "toystory", "shrek", "hunger", "twilight",
+            "iceage", "lotr", "hobbit", "deadpool", "beasts", "johnwick", "rocky",
+        )
+        franchises.first { it.id == "bond" }.films.size shouldBe 27
+        franchises.first { it.id == "wizarding-world" }.films.size shouldBe 11
+        franchises.first { it.id == "deadpool" }.films.size shouldBe 3
+    }
+    test("alternate story orders include every film exactly once") {
+        franchises.filter { it.storyOrder.isNotEmpty() }.forEach { group ->
+            group.storyOrder.sorted() shouldBe group.films.indices.toList()
+        }
+        val wars = franchises.first { it.id == "starwars" }
+        wars.films[wars.storyOrder.first()].year shouldBe 1999
+        val wizarding = franchises.first { it.id == "wizarding-world" }
+        wizarding.films[wizarding.storyOrder.first()].year shouldBe 2016
+    }
+    test("collection progress counts available titles and does not treat unknown as watched") {
+        val progress = collectionProgress(listOf(true, false, null, true))
+        progress.watched shouldBe 2
+        progress.known shouldBe 3
+        progress.total shouldBe 4
+        progress.fraction shouldBe 0.5f
+        collectionProgress(emptyList()).fraction shouldBe 0f
+    }
     test("regional Harry Potter title variants match without matching fan edits") {
         val first = franchises.first { it.id == "wizarding" }.films.first()
         first.matches("Harry Potter and the Sorcerer’s Stone", 2001) shouldBe true
@@ -38,6 +66,7 @@ class FranchiseCatalogTests : FunSpec({
         request.userId shouldBe userId
         request.includeItemTypes shouldBe setOf(BaseItemKind.MOVIE)
         request.recursive shouldBe true
+        request.enableUserData shouldBe true
         request.collapseBoxSetItems shouldBe false
         request.startIndex shouldBe 80
         request.limit shouldBe 80

@@ -11,10 +11,11 @@ import kotlinx.coroutines.withContext
 import org.jellyfin.sdk.api.client.ApiClient
 import org.jellyfin.sdk.api.client.extensions.itemsApi
 import org.jellyfin.sdk.model.api.BaseItemDto
+import org.jellyfin.sdk.model.api.request.GetItemsRequest
 import timber.log.Timber
 import java.util.UUID
 
-internal data class FranchiseResult(val movies: List<BaseItemDto>, val incomplete: Boolean)
+internal data class FranchiseResult(val movies: List<BaseItemDto>, val incomplete: Boolean, val progressStale: Boolean = false)
 
 internal class FranchiseRepository(private val api: ApiClient) {
     private val requests = Semaphore(3)
@@ -42,6 +43,34 @@ internal class FranchiseRepository(private val api: ApiClient) {
             movies = franchise.select(results.flatMap { it.movies }.distinctBy { it.id }),
             incomplete = results.any { it.incomplete },
         )
+    }
+
+    // Refresh only the already matched titles when the user returns from a film.
+    // Keep the last known progress if the server is temporarily unavailable.
+    suspend fun refreshProgress(userId: UUID, previous: FranchiseResult): FranchiseResult {
+        if (previous.movies.isEmpty()) return previous
+        return try {
+            val items = withContext(Dispatchers.IO) {
+                api.itemsApi.getItems(GetItemsRequest(
+                    userId = userId,
+                    ids = previous.movies.map { it.id }.toSet(),
+                    enableUserData = true,
+                    limit = previous.movies.size,
+                )).content.items.associateBy { it.id }
+            }
+            previous.copy(
+                movies = previous.movies.map { movie ->
+                    val updated = items[movie.id]?.userData
+                    if (updated != null) movie.copy(userData = updated) else movie
+                },
+                progressStale = previous.movies.any { items[it.id]?.userData?.played == null },
+            )
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            Timber.w(error, "REDVUE collection progress refresh failed")
+            previous.copy(progressStale = true)
+        }
     }
 
     private suspend fun search(userId: UUID, term: String): FranchiseResult = requests.withPermit {

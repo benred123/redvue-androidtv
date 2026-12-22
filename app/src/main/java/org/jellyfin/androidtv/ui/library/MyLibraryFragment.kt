@@ -230,7 +230,7 @@ private fun MyLibraryContent(
 }
 
 @Composable
-internal fun LibraryPoster(item: BaseItemDto, api: ApiClient, onClick: () -> Unit) {
+internal fun LibraryPoster(item: BaseItemDto, api: ApiClient, showWatched: Boolean = false, onClick: () -> Unit) {
     val shape = RoundedCornerShape(8.dp)
     val poster = item.itemImages[ImageType.PRIMARY]
     val title = item.name?.takeIf { it.isNotBlank() } ?: "Untitled"
@@ -254,9 +254,14 @@ internal fun LibraryPoster(item: BaseItemDto, api: ApiClient, onClick: () -> Uni
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
+                if (showWatched && item.userData?.played == true) {
+                    Text("WATCHED", modifier = Modifier.align(Alignment.TopEnd).padding(4.dp)
+                        .clip(RoundedCornerShape(4.dp)).background(Color(0xFFB40810)).padding(horizontal = 6.dp, vertical = 4.dp),
+                        color = Color.White, fontSize = 10.sp)
+                }
             }
             Text(
-                title,
+                if (showWatched && item.productionYear != null) "$title (${item.productionYear})" else title,
                 modifier = Modifier.padding(horizontal = 5.dp, vertical = 6.dp),
                 fontSize = 13.sp,
                 minLines = 2,
