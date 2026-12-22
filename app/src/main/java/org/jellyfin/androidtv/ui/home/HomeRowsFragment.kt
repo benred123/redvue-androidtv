@@ -82,6 +82,8 @@ class HomeRowsFragment : RowsSupportFragment(), AudioEventListener, View.OnKeyLi
 	private var currentItem: BaseRowItem? = null
 	private var currentRow: ListRow? = null
 	private var justLoaded = true
+	// Keep a reference even after an empty row has been removed from the visible adapter.
+	private var watchRows: List<ListRow> = emptyList()
 
 	// Special rows
 	private val notificationsRow by lazy { NotificationsHomeFragmentRow(lifecycleScope, notificationsRepository) }
@@ -98,7 +100,7 @@ class HomeRowsFragment : RowsSupportFragment(), AudioEventListener, View.OnKeyLi
 			}
 
 			// Start out with default sections
-			val homesections = listOf(HomeSectionType.RESUME, HomeSectionType.LATEST_MEDIA, HomeSectionType.NEXT_UP, HomeSectionType.LIVE_TV)
+			val homesections = listOf(HomeSectionType.RESUME, HomeSectionType.NEXT_UP, HomeSectionType.LATEST_MEDIA, HomeSectionType.LIVE_TV)
 
 			// Make sure the rows are empty
 			val rows = mutableListOf<HomeFragmentRow>()
@@ -142,6 +144,15 @@ class HomeRowsFragment : RowsSupportFragment(), AudioEventListener, View.OnKeyLi
 				// Wire up Live TV sibling rows so the On Now row removes the buttons row when empty
 				@Suppress("UNCHECKED_CAST")
 				val rowsAdapter = adapter as MutableObjectAdapter<Row>
+				watchRows = rowsAdapter.filterIsInstance<ListRow>().filter { row ->
+					val type = (row.adapter as? ItemRowAdapter)?.queryType
+					type == QueryType.Resume || type == QueryType.NextUp
+				}
+				watchRows.forEach { row ->
+					(row.adapter as ItemRowAdapter).setHomeRefreshCallback {
+						if (lifecycle.currentState != Lifecycle.State.DESTROYED) restoreWatchRow(rowsAdapter, row)
+					}
+				}
 				for (i in 0 until rowsAdapter.size()) {
 					val listRow = rowsAdapter.get(i) as? ListRow ?: continue
 					val itemAdapter = listRow.adapter as? ItemRowAdapter ?: continue
@@ -204,7 +215,7 @@ class HomeRowsFragment : RowsSupportFragment(), AudioEventListener, View.OnKeyLi
 
 		if (!justLoaded) {
 			//Re-retrieve anything that needs it but delay slightly so we don't take away gui landing
-			refreshCurrentItem()
+			if (currentRow?.let { it in watchRows } != true) refreshCurrentItem()
 			refreshRows()
 		} else {
 			justLoaded = false
@@ -222,12 +233,31 @@ class HomeRowsFragment : RowsSupportFragment(), AudioEventListener, View.OnKeyLi
 		nowPlaying.update(requireContext(), adapter as MutableObjectAdapter<Row>)
 	}
 
-	private fun refreshRows(force: Boolean = false, delayed: Boolean = true) {
-		lifecycleScope.launch(Dispatchers.IO) {
-			if (delayed) delay(1.5.seconds)
+	private fun restoreWatchRow(rowsAdapter: MutableObjectAdapter<Row>, row: ListRow) {
+		if (row.adapter.size() == 0 || rowsAdapter.indexOf(row) >= 0) return
+		// Preserve notification/audio rows at the top, then Resume, Next Up, discovery.
+		val position = rowsAdapter.indexOfFirst { candidate ->
+			val listRow = candidate as? ListRow ?: return@indexOfFirst false
+			val itemAdapter = listRow.adapter as? ItemRowAdapter
+			itemAdapter != null && (listRow !in watchRows || watchRows.indexOf(listRow) > watchRows.indexOf(row))
+		}
+		rowsAdapter.add(if (position < 0) rowsAdapter.size() else position, row)
+	}
 
-			repeat(adapter.size()) { i ->
-				val rowAdapter = (adapter[i] as? ListRow)?.adapter as? ItemRowAdapter
+	private fun refreshRows(force: Boolean = false, delayed: Boolean = true) {
+		// Read and change Leanback adapters only on the main thread. The API helpers
+		// already perform their network requests on Dispatchers.IO.
+		lifecycleScope.launch {
+			if (delayed) delay(1.5.seconds)
+			if (!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return@launch
+
+			// Always re-read personal progress when returning to Home, even if a
+			// websocket notification or local playback timestamp was missed.
+			watchRows.forEach { (it.adapter as ItemRowAdapter).refreshHomeRow() }
+			@Suppress("UNCHECKED_CAST")
+			val visibleRows = (adapter as MutableObjectAdapter<Row>).toList()
+			visibleRows.filterIsInstance<ListRow>().filterNot { it in watchRows }.forEach { row ->
+				val rowAdapter = row.adapter as? ItemRowAdapter
 				if (force) rowAdapter?.Retrieve()
 				else rowAdapter?.ReRetrieveIfNeeded()
 			}
@@ -235,7 +265,12 @@ class HomeRowsFragment : RowsSupportFragment(), AudioEventListener, View.OnKeyLi
 	}
 
 	private fun refreshCurrentItem() {
+		// Personal rows get a full authoritative refresh instead of a competing item update.
 		val adapter = currentRow?.adapter as? ItemRowAdapter ?: return
+		if (currentRow?.let { it in watchRows } == true) {
+			adapter.refreshHomeRow()
+			return
+		}
 		val item = currentItem ?: return
 
 		Timber.i("Refresh item ${item.getFullName(requireContext())}")
@@ -243,6 +278,8 @@ class HomeRowsFragment : RowsSupportFragment(), AudioEventListener, View.OnKeyLi
 	}
 
 	override fun onDestroy() {
+		watchRows.forEach { (it.adapter as ItemRowAdapter).setHomeRefreshCallback(null) }
+		watchRows = emptyList()
 		super.onDestroy()
 
 		mediaManager.removeAudioEventListener(this)
