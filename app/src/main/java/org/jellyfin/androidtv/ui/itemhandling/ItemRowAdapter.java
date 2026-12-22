@@ -79,6 +79,9 @@ public class ItemRowAdapter extends MutableObjectAdapter<Object> {
     private FilterOptions mFilters;
 
     private EmptyResponse mRetrieveFinishedListener;
+    // Home watch rows may be hidden while empty; retain a refresh hook for them.
+    private Runnable homeRefreshCallback;
+    private boolean homeRefreshPending;
 
     private ChangeTriggerType[] reRetrieveTriggers = new ChangeTriggerType[]{};
     private Instant lastFullRetrieve;
@@ -114,6 +117,21 @@ public class ItemRowAdapter extends MutableObjectAdapter<Object> {
     private void setCurrentlyRetrieving(boolean currentlyRetrieving) {
         synchronized (currentlyRetrievingSemaphore) {
             this.currentlyRetrieving = currentlyRetrieving;
+        }
+    }
+
+    public void setHomeRefreshCallback(@Nullable Runnable callback) {
+        homeRefreshCallback = callback;
+        if (callback == null) homeRefreshPending = false;
+    }
+
+    // All home calls run on the main thread. Coalesce refreshes received while
+    // a request is in flight, rather than letting older results overwrite newer ones.
+    public void refreshHomeRow() {
+        if (isCurrentlyRetrieving()) {
+            homeRefreshPending = true;
+        } else {
+            Retrieve();
         }
     }
 
@@ -717,6 +735,13 @@ public class ItemRowAdapter extends MutableObjectAdapter<Object> {
         if (mRetrieveFinishedListener != null) {
             if (exception == null) mRetrieveFinishedListener.onResponse();
             else mRetrieveFinishedListener.onError(exception);
+        }
+        if (homeRefreshCallback != null) {
+            if (exception == null) homeRefreshCallback.run();
+            if (homeRefreshPending) {
+                homeRefreshPending = false;
+                Retrieve();
+            }
         }
     }
 
