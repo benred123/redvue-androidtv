@@ -3,7 +3,7 @@ name: Build REDVUE Native TV
 on:
   workflow_dispatch:
   push:
-    branches: [redvue-native, redvue-personal-live-tv]
+    branches: [redvue-native, redvue-personal-live-tv, redvue-2.0-dev]
 
 permissions:
   contents: read
