@@ -62,6 +62,12 @@ class PersonalLiveTvFragment : Fragment() {
     private val logoCache = LruCache<String, Bitmap>(96)
     private val logoSlots = Semaphore(3)
     private data class Category(val id: String, val name: String)
+    // A refreshed catalogue is fetched and checked before the existing browse UI is replaced.
+    private data class CatalogueSnapshot(
+        val categories: List<Category>? = null,
+        val channels: List<Channel>? = null,
+        val categoryId: String? = null,
+    )
     private data class Programme(val title: String, val start: Long, val end: Long)
     private class SourceError(message: String) : IOException(message)
     private fun key(): SecretKey {
@@ -160,16 +166,36 @@ class PersonalLiveTvFragment : Fragment() {
             setPadding(dp(13), dp(7), dp(13), dp(7))
             background = rounded(Color.rgb(30, 30, 34), 5, border)
         }
-        val settings = button("⚙  Playlist settings")
+        val refreshButton = button("↻  Refresh").apply {
+            id = View.generateViewId()
+            isEnabled = false
+            visibility = View.GONE
+        }
+        val settings = button("⚙  Playlist settings").apply { id = View.generateViewId() }
+        refreshButton.nextFocusRightId = settings.id
+        settings.nextFocusLeftId = refreshButton.id
         header.addView(title)
         header.addView(section, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(16) })
         header.addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
+        header.addView(refreshButton, LinearLayout.LayoutParams(dp(134), dp(42)).apply { rightMargin = dp(8) })
         header.addView(settings, LinearLayout.LayoutParams(dp(184), dp(42)))
         root.addView(header, LinearLayout.LayoutParams(-1, -2))
         val status = label("Connect your authorised subscription.", 13f, muted).apply {
             setPadding(0, dp(12), 0, dp(12))
         }
-        root.addView(status)
+        val lastRefreshLabel = label("", 12f, muted).apply { visibility = View.GONE }
+        val statusLine = LinearLayout(context).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(status, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(lastRefreshLabel)
+        }
+        root.addView(statusLine)
+        fun markCatalogueUpdated() {
+            lastRefreshLabel.text = "Updated " + android.text.format.DateFormat.getTimeFormat(context).format(java.util.Date())
+            lastRefreshLabel.visibility = View.VISIBLE
+            refreshButton.text = "↻  Refresh"
+            refreshButton.isEnabled = true
+        }
         val savedSource = saved()
         val input = EditText(context).apply {
             hint = "HTTP or HTTPS M3U playlist URL"
@@ -497,7 +523,7 @@ class PersonalLiveTvFragment : Fragment() {
                     if (event.action == KeyEvent.ACTION_DOWN) {
                         val index = list.indexOfChild(row)
                         val next = when (key) {
-                            KeyEvent.KEYCODE_DPAD_UP -> if (index > 0) list.getChildAt(index - 1) else settings
+                            KeyEvent.KEYCODE_DPAD_UP -> if (index > 0) list.getChildAt(index - 1) else if (refreshButton.isEnabled && refreshButton.isShown) refreshButton else settings
                             KeyEvent.KEYCODE_DPAD_DOWN -> if (index + 1 < list.childCount) list.getChildAt(index + 1) else row
                             KeyEvent.KEYCODE_DPAD_LEFT -> if (list === channels && sidebar.isShown)
                                 preferredRow(categories, lastCategoryFocus) else row
@@ -517,9 +543,20 @@ class PersonalLiveTvFragment : Fragment() {
             setupScroll.visibility = if (show) View.VISIBLE else View.GONE
             browse.visibility = if (show) View.GONE else View.VISIBLE
             footer.visibility = browse.visibility
+            refreshButton.visibility = browse.visibility
+            lastRefreshLabel.visibility = if (!show && lastRefreshLabel.text.isNotBlank()) View.VISIBLE else View.GONE
             settings.text = if (show && categories.childCount + channels.childCount > 0) "Back to TV" else "⚙  Playlist settings"
         }
         settings.setOnKeyListener { _, key, event ->
+            if (key == KeyEvent.KEYCODE_DPAD_DOWN && browse.isShown) {
+                if (event.action == KeyEvent.ACTION_DOWN) {
+                    (preferredRow(categories, lastCategoryFocus)?.takeIf { sidebar.isShown }
+                        ?: preferredRow(channels, lastChannelFocus))?.requestFocus()
+                }
+                true
+            } else false
+        }
+        refreshButton.setOnKeyListener { _, key, event ->
             if (key == KeyEvent.KEYCODE_DPAD_DOWN && browse.isShown) {
                 if (event.action == KeyEvent.ACTION_DOWN) {
                     (preferredRow(categories, lastCategoryFocus)?.takeIf { sidebar.isShown }
@@ -725,15 +762,15 @@ class PersonalLiveTvFragment : Fragment() {
                     player = null
                     video.stopPlayback()
                     frame.removeView(video)
-                    overlayStatus.text = message + "  •  OK to retry"
-                    previewHint.text = message + ". Select the channel to retry."
+                    overlayStatus.text = message + "  •  OK to retry  •  Back to refresh"
+                    previewHint.text = message + ". Select the channel to retry, or use Refresh."
                     reveal()
                     overlay.removeCallbacks(hideOverlay)
                     frame.requestFocus()
                 } else {
                     stopPreview()
                     previewName.text = channel.name
-                    previewHint.text = message + ". Select the channel to retry."
+                    previewHint.text = message + ". Select the channel to retry, or use Refresh."
                     if (selected.isAttachedToWindow) selected.requestFocus()
                 }
             }
@@ -1030,8 +1067,13 @@ class PersonalLiveTvFragment : Fragment() {
                     }
                     }
                     AlertDialog.Builder(context).setTitle(channel.name)
-                        .setItems(arrayOf(if (favourites.containsKey(channel.uri)) "Remove from favourites" else "Add to favourites", "Hide channel")) { _, choice ->
+                        .setItems(arrayOf(if (favourites.containsKey(channel.uri)) "Remove from favourites" else "Add to favourites", "Retry stream", "Hide channel")) { _, choice ->
                             if (choice == 0) toggleFavourite()
+                            else if (choice == 1) {
+                                val frame = playerFrame
+                                if (frame != null && currentChannel?.uri == channel.uri) tune(channel, item, frame)
+                                else play(channel, item)
+                            }
                             else AlertDialog.Builder(context).setTitle("Hide channel?")
                                 .setMessage("Restore it any time in Playlist settings.")
                                 .setPositiveButton("Hide") { _, _ ->
@@ -1052,8 +1094,13 @@ class PersonalLiveTvFragment : Fragment() {
             channelScroll.post { loadVisibleLogos() }
         }
 
-        fun connect(source: String, useXtream: Boolean, allowHttp: Boolean) {
+        fun connect(source: String, useXtream: Boolean, allowHttp: Boolean, snapshot: CatalogueSnapshot? = null) {
+            val restoreFavourites = snapshot != null && currentFavouritesView
             val request = ++generation
+            refreshButton.isEnabled = false
+            refreshButton.text = "↻  Refresh"
+            lastRefreshLabel.text = ""
+            lastRefreshLabel.visibility = View.GONE
             connectedSource = null
             guideSource = null
             openCategoryManager = null
@@ -1072,11 +1119,13 @@ class PersonalLiveTvFragment : Fragment() {
             viewLifecycleOwner.lifecycleScope.launch {
                 try {
                     if (useXtream) {
-                        val rows = withContext(Dispatchers.IO) { readCategories(source, allowHttp) }
+                        val rows = snapshot?.categories ?: withContext(Dispatchers.IO) { readCategories(source, allowHttp) }
                         if (request != generation) return@launch
                         if (rows.isEmpty()) throw SourceError("No live TV categories returned.")
-                        save(source)
-                        prefs.edit().putBoolean("http_consent", allowHttp).apply()
+                        if (snapshot == null) {
+                            save(source)
+                            prefs.edit().putBoolean("http_consent", allowHttp).apply()
+                        }
                         sidebar.visibility = View.VISIBLE
                         channelHeading.text = "Select a category"
                         categoryHeading.text = "CATEGORIES  •  " + rows.size
@@ -1087,9 +1136,10 @@ class PersonalLiveTvFragment : Fragment() {
                         connectedHttp = allowHttp
                         guideSource = source
                         guideAllowsHttp = allowHttp
-                        loadPersonalisation(source, allowHttp)
+                        if (snapshot == null) loadPersonalisation(source, allowHttp)
                         var selection = 0
-                        val preferred = prefs.getString("last_category_" + scope, null) ?: prefs.getString("last_category", null)
+                        val preferred = snapshot?.categoryId ?: prefs.getString("last_category_" + scope, null) ?: prefs.getString("last_category", null)
+                        var preloadedChannels = snapshot?.channels
                         var activeCategory: String? = null
                         val favouriteId = "__redvue_favourites__"
                         fun selectFavourites(item: View) {
@@ -1162,7 +1212,12 @@ class PersonalLiveTvFragment : Fragment() {
                                 channelSubheading.text = "Loading channels…"
                                 viewLifecycleOwner.lifecycleScope.launch {
                                     try {
-                                        val results = withContext(Dispatchers.IO) {
+                                        // Consume the prevalidated channel list for the restored category once.
+                                        val preloaded = preloadedChannels?.takeIf { snapshot?.categoryId == category.id }
+                                        val results = if (preloaded != null) {
+                                            preloadedChannels = null
+                                            preloaded
+                                        } else withContext(Dispatchers.IO) {
                                             readXtreamChannels(source, category.id, allowHttp)
                                         }
                                         if (request != generation || selectedRequest != selection) return@launch
@@ -1188,16 +1243,19 @@ class PersonalLiveTvFragment : Fragment() {
                         }
                         showSetup(false)
                         rebuildCategories(preferred)
+                        markCatalogueUpdated()
                     } else {
-                        val rows = withContext(Dispatchers.IO) { readChannels(source, allowHttp) }
+                        val rows = snapshot?.channels ?: withContext(Dispatchers.IO) { readChannels(source, allowHttp) }
                         if (request != generation) return@launch
                         if (rows.isEmpty()) throw SourceError("No compatible channels found.")
-                        save(source)
-                        prefs.edit().putBoolean("http_consent", allowHttp).apply()
+                        if (snapshot == null) {
+                            save(source)
+                            prefs.edit().putBoolean("http_consent", allowHttp).apply()
+                        }
                         connectedSource = source
                         connectedXtream = useXtream
                         connectedHttp = allowHttp
-                        loadPersonalisation(source, allowHttp)
+                        if (snapshot == null) loadPersonalisation(source, allowHttp)
                         sidebar.visibility = View.VISIBLE
                         categoryHeading.text = "CATEGORIES"
                         val favourite = button("★  Favourites")
@@ -1224,7 +1282,8 @@ class PersonalLiveTvFragment : Fragment() {
                         addRow(categories, all)
                         wireRowNavigation(all, categories, categoryScroll)
                         showSetup(false)
-                        all.performClick()
+                        if (restoreFavourites) favourite.performClick() else all.performClick()
+                        markCatalogueUpdated()
                     }
                 } catch (e: kotlinx.coroutines.CancellationException) { throw e }
                 catch (e: Exception) {
@@ -1235,6 +1294,62 @@ class PersonalLiveTvFragment : Fragment() {
                 }
             }
         }
+        fun refreshCatalogue() {
+            val source = connectedSource ?: return
+            if (!refreshButton.isEnabled) return
+            val request = generation
+            val useXtream = connectedXtream
+            val allowHttp = connectedHttp
+            val favouriteId = "__redvue_favourites__"
+            val preferred = prefs.getString("last_category_" + scope, null) ?: prefs.getString("last_category", null)
+            val hidden = hiddenCategories.toSet()
+            refreshButton.isEnabled = false
+            refreshButton.text = "Refreshing…"
+            status.text = "Refreshing catalogue…"
+            viewLifecycleOwner.lifecycleScope.launch {
+                try {
+                    val snapshot = withContext(Dispatchers.IO) {
+                        if (useXtream) {
+                            val rows = readCategories(source, allowHttp)
+                            if (rows.isEmpty()) throw SourceError("No live TV categories returned.")
+                            val visible = rows.filter { it.id !in hidden }
+                            val selected = if (preferred == favouriteId) null
+                                else visible.firstOrNull { it.id == preferred } ?: visible.firstOrNull()
+                            val items = selected?.let { readXtreamChannels(source, it.id, allowHttp) }
+                            if (selected != null && items.isNullOrEmpty()) throw SourceError("No compatible channels returned for the selected category.")
+                            CatalogueSnapshot(rows, items, selected?.id ?: favouriteId)
+                        } else {
+                            val rows = readChannels(source, allowHttp)
+                            if (rows.isEmpty()) throw SourceError("No compatible channels returned.")
+                            CatalogueSnapshot(channels = rows)
+                        }
+                    }
+                    if (request != generation || connectedSource != source) return@launch
+                    // Never interrupt full-screen playback or a user who opened subscription settings.
+                    if (!browse.isShown || fullScreen) {
+                        status.text = "Refresh cancelled. Previous catalogue kept."
+                        return@launch
+                    }
+                    connect(source, useXtream, allowHttp, snapshot)
+                    Toast.makeText(context, "Catalogue refreshed", Toast.LENGTH_SHORT).show()
+                } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                catch (e: Exception) {
+                    if (request == generation) {
+                        val message = "Refresh failed • previous catalogue kept. " + diagnostic(e)
+                        status.text = message
+                        Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+                        Log.w("RedvueIPTV", diagnostic(e))
+                    }
+                } finally {
+                    if (request == generation) {
+                        refreshButton.text = "↻  Refresh"
+                        refreshButton.isEnabled = connectedSource != null
+                    }
+                }
+            }
+        }
+        refreshButton.setOnClickListener { refreshCatalogue() }
+
         fun returnToCatalogue() {
             showSetup(false)
             (preferredRow(categories, lastCategoryFocus) ?: preferredRow(channels, lastChannelFocus))?.requestFocus()
@@ -1246,6 +1361,8 @@ class PersonalLiveTvFragment : Fragment() {
             browse.visibility = View.GONE
             setupScroll.visibility = View.GONE
             footer.visibility = View.GONE
+            refreshButton.visibility = View.GONE
+            lastRefreshLabel.visibility = View.GONE
             settingsScroll.visibility = View.VISIBLE
             settings.text = "Back to TV"
             settingsPanel.removeAllViews()
@@ -1272,7 +1389,8 @@ class PersonalLiveTvFragment : Fragment() {
                 load.requestFocus()
             }
             option("Refresh catalogue", "Reload channels and categories; keep your customisation.") {
-                connect(source, connectedXtream, connectedHttp)
+                returnToCatalogue()
+                refreshCatalogue()
             }
             option("Manage categories", "Choose which groups appear in Live TV.") {
                 returnToCatalogue()
@@ -1356,6 +1474,9 @@ class PersonalLiveTvFragment : Fragment() {
             categories.removeAllViews(); channels.removeAllViews()
             sidebar.visibility = View.VISIBLE
             showSetup(true)
+            refreshButton.isEnabled = false
+            lastRefreshLabel.text = ""
+            lastRefreshLabel.visibility = View.GONE
             status.text = "Subscription removed."
         }
         val settingsBack = object : OnBackPressedCallback(false) {
@@ -1473,6 +1594,8 @@ class PersonalLiveTvFragment : Fragment() {
         val connection = URL(source).openConnection() as HttpURLConnection
         connection.connectTimeout = 15000
         connection.readTimeout = 15000
+        connection.useCaches = false
+        connection.setRequestProperty("Cache-Control", "no-cache")
         connection.instanceFollowRedirects = false
         try {
             if (connection.responseCode != 200) throw SourceError("Playlist HTTP " + connection.responseCode)
@@ -1524,6 +1647,8 @@ class PersonalLiveTvFragment : Fragment() {
         connection.connectTimeout = if (streamId != null) 6000 else 20000
         connection.readTimeout = if (streamId != null) 8000 else 30000
         connection.instanceFollowRedirects = false
+        connection.useCaches = false
+        connection.setRequestProperty("Cache-Control", "no-cache")
         connection.setRequestProperty("Accept", "application/json")
         val stage = action ?: "Authentication"
         try {
