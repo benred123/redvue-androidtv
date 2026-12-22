@@ -2,6 +2,8 @@ package org.jellyfin.androidtv.ui.shared.toolbar
 
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.width
@@ -54,6 +56,7 @@ import org.koin.compose.viewmodel.koinActivityViewModel
 enum class MainToolbarActiveButton {
 	User,
 	Home,
+	MyLibrary,
 	Search,
 
 	None,
@@ -138,6 +141,7 @@ private fun MainToolbar(
 			ToolbarButtons(
 				modifier = Modifier
 					.focusRequester(focusRequester)
+					.horizontalScroll(rememberScrollState())
 			) {
 				ProvideTextStyle(JellyfinTheme.typography.default.copy(fontWeight = FontWeight.Bold)) {
 					Button(
@@ -152,6 +156,15 @@ private fun MainToolbar(
 						colors = if (activeButton == MainToolbarActiveButton.Home) activeButtonColors else ButtonDefaults.colors(),
 						contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
 						content = { Text(stringResource(R.string.lbl_home)) }
+					)
+					Button(
+						onClick = {
+							if (activeButton != MainToolbarActiveButton.MyLibrary)
+								navigationRepository.navigate(Destinations.myLibrary)
+						},
+						colors = if (activeButton == MainToolbarActiveButton.MyLibrary) activeButtonColors else ButtonDefaults.colors(),
+						contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
+						content = { Text("My Library") },
 					)
 					for (view in views.filter { it.collectionType in setOf(CollectionType.MOVIES, CollectionType.TVSHOWS, CollectionType.BOXSETS, CollectionType.LIVETV) }) {
 						val label = when (view.collectionType) {
