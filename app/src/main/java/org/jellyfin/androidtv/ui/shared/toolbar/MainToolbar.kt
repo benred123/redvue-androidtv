@@ -99,12 +99,13 @@ private fun MainToolbar(
 	)
 
 	Toolbar(
+		balancedSides = false,
 		modifier = Modifier
 			.focusRestorer(focusRequester)
 			.focusGroup(),
 		start = {
 			ToolbarButtons {
-				Logo(Modifier.width(112.dp).height(34.dp))
+				Logo(Modifier.width(104.dp).height(34.dp))
 				val userImagePainter = rememberAsyncImagePainter(userImage)
 				val userImageState by userImagePainter.state.collectAsState()
 				val userImageVisible = userImageState is AsyncImagePainter.State.Success
@@ -139,6 +140,7 @@ private fun MainToolbar(
 		},
 		center = {
 			ToolbarButtons(
+				spacing = 4.dp,
 				modifier = Modifier
 					.focusRequester(focusRequester)
 					.horizontalScroll(rememberScrollState())
@@ -187,24 +189,24 @@ private fun MainToolbar(
 						contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
 						content = { Text("Live TV") },
 					)
-					IconButton(
-						onClick = {
-							if (activeButton != MainToolbarActiveButton.Search) {
-								navigationRepository.navigate(Destinations.search())
-							}
-						},
-						colors = if (activeButton == MainToolbarActiveButton.Search) activeButtonColors else ButtonDefaults.colors(),
-					) {
-						Icon(
-							imageVector = ImageVector.vectorResource(R.drawable.ic_search),
-							contentDescription = stringResource(R.string.lbl_search),
-						)
-					}
 				}
 			}
 		},
 		end = {
 			ToolbarButtons {
+				IconButton(
+					onClick = {
+						if (activeButton != MainToolbarActiveButton.Search) {
+							navigationRepository.navigate(Destinations.search())
+						}
+					},
+					colors = if (activeButton == MainToolbarActiveButton.Search) activeButtonColors else ButtonDefaults.colors(),
+				) {
+					Icon(
+						imageVector = ImageVector.vectorResource(R.drawable.ic_search),
+						contentDescription = stringResource(R.string.lbl_search),
+					)
+				}
 				IconButton(
 					onClick = { settingsViewModel.show() },
 				) {

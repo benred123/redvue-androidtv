@@ -15,6 +15,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.jellyfin.androidtv.R
@@ -37,6 +38,7 @@ fun Toolbar(
 	modifier: Modifier = Modifier,
 	start: @Composable () -> Unit = { Logo() },
 	center: @Composable () -> Unit = {},
+	balancedSides: Boolean = true,
 	end: @Composable () -> Unit = { ToolbarClock() },
 ) {
 	ToolbarLayout(
@@ -45,6 +47,7 @@ fun Toolbar(
 			.overscan(),
 		start = start,
 		center = center,
+		balancedSides = balancedSides,
 		end = end,
 	)
 }
@@ -67,18 +70,22 @@ fun ToolbarLayout(
 	modifier: Modifier = Modifier,
 	start: @Composable () -> Unit = {},
 	center: @Composable () -> Unit = {},
+	balancedSides: Boolean = true,
 	end: @Composable () -> Unit = {},
 ) = SubcomposeLayout(modifier = modifier) { constraints ->
 	val sideConstraints = constraints.copy(minWidth = 0, maxWidth = constraints.maxWidth / 3, minHeight = 0)
 	val startPlaceables = subcompose("start", content = start).map { it.measure(sideConstraints) }
 	val endPlaceables = subcompose("end", content = end).map { it.measure(sideConstraints) }
 
-	val sideWidth = maxOf(
-		startPlaceables.maxOfOrNull { it.width } ?: 0,
-		endPlaceables.maxOfOrNull { it.width } ?: 0,
-	)
-
-	val centerWidth = (constraints.maxWidth - 2 * sideWidth).coerceAtLeast(0)
+	val startWidth = startPlaceables.maxOfOrNull { it.width } ?: 0
+	val endWidth = endPlaceables.maxOfOrNull { it.width } ?: 0
+	val sideWidth = maxOf(startWidth, endWidth)
+	// The TV toolbar has more navigation links than other screens. Reserve
+	// the actual side widths instead of wasting space to enforce symmetry.
+	val gap = if (balancedSides) 0 else 8.dp.roundToPx()
+	val centerStart = if (balancedSides) sideWidth else startWidth + gap
+	val centerEnd = if (balancedSides) sideWidth else endWidth + gap
+	val centerWidth = (constraints.maxWidth - centerStart - centerEnd).coerceAtLeast(0)
 	val centerPlaceables = subcompose("center", content = center)
 		.map { it.measure(constraints.copy(minWidth = 0, maxWidth = centerWidth)) }
 
@@ -90,7 +97,7 @@ fun ToolbarLayout(
 
 	layout(constraints.maxWidth, height) {
 		startPlaceables.forEach { it.placeRelative(0, (height - it.height) / 2) }
-		centerPlaceables.forEach { it.place((constraints.maxWidth - it.width) / 2, (height - it.height) / 2) }
+		centerPlaceables.forEach { it.placeRelative(centerStart + (centerWidth - it.width) / 2, (height - it.height) / 2) }
 		endPlaceables.forEach { it.placeRelative(constraints.maxWidth - it.width, (height - it.height) / 2) }
 	}
 }
@@ -98,13 +105,14 @@ fun ToolbarLayout(
 @Composable
 fun ToolbarButtons(
 	modifier: Modifier = Modifier,
+	spacing: Dp = 8.dp,
 	content: @Composable RowScope.() -> Unit,
 ) {
 	Row(
 		modifier = modifier
 			.focusRestorer()
 			.focusGroup(),
-		horizontalArrangement = Arrangement.spacedBy(8.dp),
+		horizontalArrangement = Arrangement.spacedBy(spacing),
 		verticalAlignment = Alignment.CenterVertically,
 	) {
 		JellyfinTheme(
