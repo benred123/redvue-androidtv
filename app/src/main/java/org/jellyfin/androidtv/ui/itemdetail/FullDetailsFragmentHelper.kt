@@ -110,6 +110,18 @@ fun FullDetailsFragment.showDetailsMenu(
 		item(getString(favoriteStringRes)) { toggleFavorite() }
 	}
 
+	val relatedId = when (baseItemDto.type) {
+		BaseItemKind.MOVIE, BaseItemKind.SERIES -> baseItemDto.id
+		BaseItemKind.EPISODE -> baseItemDto.seriesId
+		else -> null
+	}
+	if (relatedId != null) {
+		item("More like this") {
+			val navigation by inject<NavigationRepository>()
+			navigation.navigate(Destinations.intelligenceRelated(relatedId))
+		}
+	}
+
 	if (universeButton?.isVisible == false) {
 		matchingFranchises(baseItemDto.type, baseItemDto.name, baseItemDto.productionYear).forEach { universe ->
 			item(universe.name) {

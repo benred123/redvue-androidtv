@@ -3,7 +3,7 @@ name: Build REDVUE Native TV
 on:
   workflow_dispatch:
   push:
-    branches: [redvue-native, redvue-personal-live-tv, redvue-2.0-dev, redvue-2.0-live-refresh, redvue-2.0-my-library, redvue-2.0-franchises, redvue-2.0-collections2, redvue-3.0-discover, redvue-3.0-navigation, redvue-4.0-cinema, redvue-4.1-cinema-home]
+    branches: [redvue-native, redvue-personal-live-tv, redvue-2.0-dev, redvue-2.0-live-refresh, redvue-2.0-my-library, redvue-2.0-franchises, redvue-2.0-collections2, redvue-3.0-discover, redvue-3.0-navigation, redvue-4.0-cinema, redvue-4.1-cinema-home, redvue-5.0-intelligence]
 
 permissions:
   contents: read
@@ -24,7 +24,7 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
       - name: Test My Library, franchise, Discover, navigation and Cinema Home
-        run: ./gradlew :app:testDebugUnitTest --tests '*MyLibraryQueryTests' --tests '*FranchiseCatalogTests' --tests '*DiscoverQueryTests' --tests '*ToolbarLibraryNavigationTests' --tests '*CinemaHomeTests'
+        run: ./gradlew :app:testDebugUnitTest --tests '*MyLibraryQueryTests' --tests '*FranchiseCatalogTests' --tests '*DiscoverQueryTests' --tests '*ToolbarLibraryNavigationTests' --tests '*CinemaHomeTests' --tests '*IntelligenceRankingTests'
       - name: Assemble debug APKs
         run: ./gradlew assembleDebug
       - name: Sign REDVUE APKs with permanent key

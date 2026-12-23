@@ -2,6 +2,7 @@ package org.jellyfin.androidtv.ui.discover
 
 import org.jellyfin.androidtv.data.repository.ItemRepository
 import org.jellyfin.sdk.model.api.BaseItemKind
+import org.jellyfin.sdk.model.api.ItemFields
 import org.jellyfin.sdk.model.api.ItemFilter
 import org.jellyfin.sdk.model.api.ItemSortBy
 import org.jellyfin.sdk.model.api.SortOrder
@@ -95,3 +96,5 @@ internal fun rankedGenres(signals: List<GenreSignal>): List<String> {
     return scores.entries.sortedWith(compareByDescending<Map.Entry<String, Pair<String, Int>>> { it.value.second }
         .thenBy { it.key }).map { it.value.first }
 }
+
+internal val intelligenceFields = ItemRepository.browseFields + setOf(ItemFields.PEOPLE, ItemFields.TAGS)

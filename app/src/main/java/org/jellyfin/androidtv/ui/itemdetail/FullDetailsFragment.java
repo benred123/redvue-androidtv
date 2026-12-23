@@ -1172,7 +1172,7 @@ public class FullDetailsFragment extends Fragment implements RecordingIndicatorV
             if (favButton != null) favButton.setVisibility(View.VISIBLE);
             if (universeButton != null) universeButton.setVisibility(View.VISIBLE);
             if (goToSeriesButton != null) goToSeriesButton.setVisibility(View.VISIBLE);
-            moreButton.setVisibility(collapsedOptions > 0 ? View.VISIBLE : View.GONE);
+            moreButton.setVisibility(View.VISIBLE); // Intelligence: More like this is available for cinema items.
             return;
         }
         int visibleOptions = mDetailsOverviewRow.getVisibleActions();

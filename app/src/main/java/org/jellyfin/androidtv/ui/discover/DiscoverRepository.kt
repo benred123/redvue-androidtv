@@ -8,6 +8,10 @@ import kotlinx.coroutines.withContext
 import org.jellyfin.sdk.api.client.ApiClient
 import org.jellyfin.sdk.api.client.extensions.itemsApi
 import org.jellyfin.sdk.model.api.BaseItemDto
+import org.jellyfin.sdk.model.api.BaseItemKind
+import org.jellyfin.sdk.model.api.ItemSortBy
+import org.jellyfin.sdk.model.api.SortOrder
+import org.jellyfin.sdk.model.api.ItemFilter
 import org.jellyfin.sdk.model.api.request.GetItemsRequest
 import timber.log.Timber
 import java.util.UUID
@@ -16,6 +20,7 @@ internal data class DiscoverResult(
     val title: String,
     val description: String,
     val items: List<BaseItemDto>,
+    val reasons: Map<UUID, String> = emptyMap(),
 )
 
 internal class DiscoverRepository(private val api: ApiClient) {
@@ -34,7 +39,7 @@ internal class DiscoverRepository(private val api: ApiClient) {
 
     private suspend fun seeds(userId: UUID, kind: DiscoverKind, favourites: Boolean): List<BaseItemDto> =
         try {
-            query(discoverSeedRequest(userId, kind, favourites)).filter { it.type == kind.itemKind }.distinctBy { it.id }
+            query(discoverSeedRequest(userId, kind, favourites).copy(fields = intelligenceFields)).filter { it.type == kind.itemKind }.distinctBy { it.id }
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
@@ -42,9 +47,9 @@ internal class DiscoverRepository(private val api: ApiClient) {
             emptyList()
         }
 
-    suspend fun load(userId: UUID, kind: DiscoverKind, section: DiscoverSection, mood: DiscoverMood): DiscoverResult =
+    suspend fun load(userId: UUID, kind: DiscoverKind, section: DiscoverSection, mood: DiscoverMood, favouritesOnly: Boolean = false): DiscoverResult =
         when (section) {
-            DiscoverSection.FOR_YOU -> personalised(userId, kind)
+            DiscoverSection.FOR_YOU -> personalised(userId, kind, favouritesOnly)
             DiscoverSection.RECENT -> DiscoverResult(
                 "New arrivals", "Unwatched titles recently added to your catalogue",
                 candidates(userId, kind, section),
@@ -63,30 +68,93 @@ internal class DiscoverRepository(private val api: ApiClient) {
             )
         }
 
-    private suspend fun personalised(userId: UUID, kind: DiscoverKind): DiscoverResult = coroutineScope {
-        val recentRequest = async { seeds(userId, kind, false) }
-        val favouriteRequest = async { seeds(userId, kind, true) }
-        val recent = recentRequest.await()
-        val favourites = favouriteRequest.await()
-        val ranked = rankedGenres(
-            recent.map { GenreSignal(it.genres.orEmpty().toList(), 2) } +
-                favourites.map { GenreSignal(it.genres.orEmpty().toList(), 3) }
-        )
-        // Prefer the user's strongest genre, try the runner-up if no titles match.
-        // Do not claim similarity or personalisation in the cold-start fallback.
-        val alreadyWatched = recent.map { it.id }.toSet()
-        for (genre in ranked.take(2)) {
-            val matches = candidates(userId, kind, DiscoverSection.FOR_YOU, genre).filterNot { it.id in alreadyWatched }
-            if (matches.isNotEmpty()) return@coroutineScope DiscoverResult(
-                "Because you enjoy $genre",
-                "Inspired by your recent viewing and favourites",
-                matches,
-            )
+    private suspend fun optional(request: GetItemsRequest): List<BaseItemDto> =
+        try {
+            query(request)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            Timber.w(error, "REDVUE Intelligence optional catalogue query unavailable")
+            emptyList()
         }
-        DiscoverResult(
-            "Explore something new",
-            "Watch or favourite titles to build your personal recommendations",
-            candidates(userId, kind, DiscoverSection.FOR_YOU).filterNot { it.id in alreadyWatched },
+
+    // Recent completed episodes teach the model about ongoing series, not only fully watched shows.
+    private suspend fun recentlyWatchedSeries(userId: UUID): List<BaseItemDto> {
+        val ids = optional(GetItemsRequest(
+            userId = userId, recursive = true, includeItemTypes = setOf(BaseItemKind.EPISODE),
+            filters = setOf(ItemFilter.IS_PLAYED), sortBy = setOf(ItemSortBy.DATE_PLAYED),
+            sortOrder = setOf(SortOrder.DESCENDING), enableUserData = true,
+            limit = 48, enableTotalRecordCount = false,
+        )).mapNotNull { it.seriesId }.distinct().take(DISCOVER_SEED_LIMIT)
+        if (ids.isEmpty()) return emptyList()
+        val series = optional(GetItemsRequest(
+            userId = userId, ids = ids.toSet(), recursive = true,
+            includeItemTypes = setOf(BaseItemKind.SERIES), fields = intelligenceFields,
+            enableUserData = true, limit = DISCOVER_SEED_LIMIT, enableTotalRecordCount = false,
+        )).associateBy { it.id }
+        return ids.mapNotNull { series[it] }
+    }
+
+    private suspend fun personalised(userId: UUID, kind: DiscoverKind, favouritesOnly: Boolean): DiscoverResult = coroutineScope {
+        val recentRequest = async { if (favouritesOnly) emptyList() else seeds(userId, kind, false) }
+        val favouriteRequest = async { seeds(userId, kind, true) }
+        val episodeRequest = async {
+            if (!favouritesOnly && kind == DiscoverKind.SHOWS) recentlyWatchedSeries(userId) else emptyList()
+        }
+        val recent = (episodeRequest.await() + recentRequest.await()).distinctBy { it.id }
+        val favourites = favouriteRequest.await()
+        val weighted = favourites.mapIndexed { i, item -> TasteSeed(tasteTitle(item), 4.0 - i.coerceAtMost(12) * 0.08) } +
+            recent.mapIndexed { i, item -> TasteSeed(tasteTitle(item), 2.5 - i.coerceAtMost(12) * 0.08) }
+        val genres = rankedGenres(
+            recent.map { GenreSignal(it.genres.orEmpty().toList(), 2) } +
+                favourites.map { GenreSignal(it.genres.orEmpty().toList(), 4) }
         )
+        recommendations(userId, kind, weighted, genres, if (favouritesOnly) "Inspired by your favourites" else "Picked for you")
+    }
+
+    suspend fun related(userId: UUID, id: UUID): DiscoverResult {
+        val seed = query(GetItemsRequest(
+            userId = userId, ids = setOf(id), recursive = true,
+            includeItemTypes = setOf(BaseItemKind.MOVIE, BaseItemKind.SERIES),
+            fields = intelligenceFields, enableUserData = true, limit = 1,
+        )).firstOrNull { it.id == id }
+            ?: return DiscoverResult("More like this", "This title is not available in your catalogue.", emptyList())
+        val kind = if (seed.type == BaseItemKind.SERIES) DiscoverKind.SHOWS else DiscoverKind.MOVIES
+        return recommendations(userId, kind, listOf(TasteSeed(tasteTitle(seed), 1.0)),
+            seed.genres.orEmpty().toList(), "More like " + seed.name.orEmpty(), fallback = false)
+    }
+
+    private suspend fun recommendations(
+        userId: UUID, kind: DiscoverKind, seeds: List<TasteSeed>, genres: List<String>, title: String,
+        fallback: Boolean = true,
+    ): DiscoverResult = coroutineScope {
+        // Bounded broad sample plus the top two genres, fetched concurrently. Never scan the whole catalogue.
+        val broad = async {
+            query(discoverRequest(userId, kind, DiscoverSection.FOR_YOU).copy(fields = intelligenceFields, limit = 80))
+        }
+        val targeted = genres.take(2).map { genre ->
+            async {
+                optional(discoverRequest(userId, kind, DiscoverSection.FOR_YOU, genre)
+                    .copy(fields = intelligenceFields, limit = 60))
+            }
+        }
+        val excluded = seeds.map { it.title.id }.toSet()
+        val candidates = (broad.await() + targeted.flatMap { it.await() })
+            .filter {
+                it.type == kind.itemKind && !it.name.isNullOrBlank() && it.id !in excluded &&
+                    it.userData?.played != true && it.userData?.isFavorite != true &&
+                    (it.userData?.playbackPositionTicks ?: 0L) <= 0L
+            }.distinctBy { it.id }
+        val byId = candidates.associateBy { it.id }
+        val ranked = rankTaste(seeds, candidates.map(::tasteTitle)).take(DISCOVER_LIMIT)
+        if (ranked.isNotEmpty()) {
+            DiscoverResult(title, "REDVUE Intelligence · Matches from your catalogue",
+                ranked.mapNotNull { byId[it.id] }, ranked.associate { it.id to it.reason })
+        } else if (fallback) {
+            DiscoverResult("Explore something new", "Not enough matching history yet · Browse your catalogue",
+                candidates.take(DISCOVER_LIMIT))
+        } else {
+            DiscoverResult(title, "No unwatched titles with shared metadata found.", emptyList())
+        }
     }
 }

@@ -84,7 +84,9 @@ class DiscoverFragment : Fragment() {
             MainToolbar(MainToolbarActiveButton.Discover)
             val userId = user?.id
             if (userId != null) key(userId) {
-                DiscoverContent(userId, repository, api) { navigation.navigate(Destinations.itemDetails(it.id)) }
+                DiscoverContent(userId, repository, api,
+                    favouritesOnly = arguments?.getBoolean("IntelligenceFavourites") == true,
+                    relatedId = arguments?.getString("IntelligenceRelated")?.let(UUID::fromString)) { navigation.navigate(Destinations.itemDetails(it.id)) }
             } else {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text("Sign in to discover your catalogue.", color = Color.White)
@@ -114,6 +116,8 @@ private fun DiscoverContent(
     userId: UUID,
     repository: DiscoverRepository,
     api: ApiClient,
+    favouritesOnly: Boolean = false,
+    relatedId: UUID? = null,
     onOpen: (BaseItemDto) -> Unit,
 ) {
     var kindIndex by rememberSaveable { mutableIntStateOf(0) }
@@ -133,7 +137,8 @@ private fun DiscoverContent(
         loading = true
         failed = false
         try {
-            result = repository.load(userId, kind, section, mood)
+            result = if (relatedId != null) repository.related(userId, relatedId)
+                else repository.load(userId, kind, section, mood, favouritesOnly)
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
@@ -149,10 +154,14 @@ private fun DiscoverContent(
         Row(Modifier.fillMaxWidth().padding(bottom = 10.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Column(Modifier.weight(1f)) {
-                Text("Discover", color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold)
-                Text("Find something worth watching", color = Color(0xFFAEAEAE), fontSize = 13.sp)
+                Text(if (relatedId != null || favouritesOnly) "REDVUE Intelligence" else "Discover", color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold)
+                Text(when {
+                    relatedId != null -> "Recommendations based on this title"
+                    favouritesOnly -> "Discover titles based on your favourites"
+                    else -> "Find something worth watching"
+                }, color = Color(0xFFAEAEAE), fontSize = 13.sp)
             }
-            DiscoverKind.entries.forEachIndexed { index, type ->
+            if (relatedId == null) DiscoverKind.entries.forEachIndexed { index, type ->
                 DiscoverChip(type.label, index == kindIndex, { kindIndex = index })
             }
         }
@@ -162,12 +171,14 @@ private fun DiscoverContent(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            DiscoverSection.entries.forEachIndexed { index, tab ->
+            if (relatedId == null && !favouritesOnly) DiscoverSection.entries.forEachIndexed { index, tab ->
                 DiscoverChip(tab.label, sectionIndex == index, { sectionIndex = index },
                     modifier = if (sectionIndex == index) Modifier.focusRequester(tabFocus) else Modifier)
             }
             Spacer(Modifier.weight(1f))
-            Button(onClick = { if (!loading) refresh += 1 }, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) {
+            Button(onClick = { if (!loading) refresh += 1 },
+                modifier = if (relatedId != null || favouritesOnly) Modifier.focusRequester(tabFocus) else Modifier,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) {
                 Text(if (section == DiscoverSection.SHUFFLE) "Shuffle again" else "Refresh")
             }
         }
@@ -189,7 +200,7 @@ private fun DiscoverContent(
                 Text(when {
                     loading -> "Finding titles in your catalogue…"
                     failed -> "Couldn't load Discover. Try Refresh."
-                    else -> "No matching unwatched titles. Try another category."
+                    else -> if (relatedId != null || favouritesOnly) "No matching titles found. Try Refresh." else "No matching unwatched titles. Try another category."
                 }, color = Color.White, fontSize = 16.sp)
             }
         } else {
@@ -213,10 +224,10 @@ private fun DiscoverContent(
                 ) {
                     val featured = current.items.firstOrNull { it.itemBackdropImages.isNotEmpty() } ?: current.items.first()
                     item(key = "hero", span = { GridItemSpan(maxLineSpan) }) {
-                        DiscoverHero(featured, api, onOpen = { onOpen(featured) })
+                        DiscoverHero(featured, api, current.reasons[featured.id], onOpen = { onOpen(featured) })
                     }
                     items(current.items.filterNot { it.id == featured.id }, key = { it.id.toString() }) { item ->
-                        DiscoverPoster(item, api, onOpen = { onOpen(item) })
+                        DiscoverPoster(item, api, current.reasons[item.id], onOpen = { onOpen(item) })
                     }
                 }
             }
@@ -232,7 +243,7 @@ private fun discoverMetadata(item: BaseItemDto): String =
     ).joinToString(" · ")
 
 @Composable
-private fun DiscoverHero(item: BaseItemDto, api: ApiClient, onOpen: () -> Unit) {
+private fun DiscoverHero(item: BaseItemDto, api: ApiClient, reason: String?, onOpen: () -> Unit) {
     val image = item.itemBackdropImages.firstOrNull() ?: item.itemImages[ImageType.PRIMARY]
     val shape = RoundedCornerShape(12.dp)
     ButtonBase(onClick = onOpen, modifier = Modifier.fillMaxWidth(), shape = shape,
@@ -250,7 +261,8 @@ private fun DiscoverHero(item: BaseItemDto, api: ApiClient, onOpen: () -> Unit) 
                 Modifier.align(Alignment.CenterStart).fillMaxWidth(0.62f).padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(5.dp),
             ) {
-                Text("FEATURED PICK", color = Color(0xFFFF626A), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                Text(reason ?: "Featured pick", color = Color(0xFFFF626A), fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(item.name.orEmpty(), color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.Bold,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                 val meta = discoverMetadata(item)
@@ -265,7 +277,7 @@ private fun DiscoverHero(item: BaseItemDto, api: ApiClient, onOpen: () -> Unit) 
 }
 
 @Composable
-private fun DiscoverPoster(item: BaseItemDto, api: ApiClient, onOpen: () -> Unit) {
+private fun DiscoverPoster(item: BaseItemDto, api: ApiClient, reason: String?, onOpen: () -> Unit) {
     val shape = RoundedCornerShape(8.dp)
     val poster = item.itemImages[ImageType.PRIMARY]
     ButtonBase(onClick = onOpen, modifier = Modifier.fillMaxWidth(), shape = shape,
@@ -290,6 +302,8 @@ private fun DiscoverPoster(item: BaseItemDto, api: ApiClient, onOpen: () -> Unit
                 fontSize = 13.sp, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
             item.productionYear?.let { Text(it.toString(), modifier = Modifier.padding(horizontal = 5.dp),
                 color = Color(0xFFBBBBBB), fontSize = 11.sp) }
+            reason?.let { Text(it, modifier = Modifier.padding(horizontal = 5.dp, vertical = 4.dp),
+                color = Color(0xFFFF9298), fontSize = 11.sp, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis) }
         }
     }
 }

@@ -38,6 +38,12 @@ object Destinations {
 	// General
 	val home = fragmentDestination<HomeFragment>()
 	val discover = fragmentDestination<DiscoverFragment>()
+	val favouriteRecommendations = fragmentDestination<DiscoverFragment> {
+		putBoolean("IntelligenceFavourites", true)
+	}
+	fun intelligenceRelated(id: UUID) = fragmentDestination<DiscoverFragment> {
+		putString("IntelligenceRelated", id.toString())
+	}
 	val myLibrary = fragmentDestination<MyLibraryFragment>()
 	val franchiseCollections = fragmentDestination<FranchiseCollectionsFragment>()
 	fun franchise(id: String) = fragmentDestination<FranchiseDetailFragment> {

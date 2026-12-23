@@ -7,6 +7,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
 import androidx.leanback.app.RowsSupportFragment
+import androidx.leanback.widget.HeaderItem
 import androidx.leanback.widget.ListRow
 import androidx.leanback.widget.OnItemViewClickedListener
 import androidx.leanback.widget.OnItemViewSelectedListener
@@ -17,6 +18,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.flowWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterNotNull
@@ -27,6 +31,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.jellyfin.androidtv.auth.repository.UserRepository
 import org.jellyfin.androidtv.constant.CustomMessage
 import org.jellyfin.androidtv.constant.HomeSectionType
@@ -39,6 +44,10 @@ import org.jellyfin.androidtv.data.repository.UserViewsRepository
 import org.jellyfin.androidtv.data.service.BackgroundService
 import org.jellyfin.androidtv.preference.UserPreferences
 import org.jellyfin.androidtv.preference.UserSettingPreferences
+import org.jellyfin.androidtv.ui.discover.DiscoverKind
+import org.jellyfin.androidtv.ui.discover.DiscoverMood
+import org.jellyfin.androidtv.ui.discover.DiscoverRepository
+import org.jellyfin.androidtv.ui.discover.DiscoverSection
 import org.jellyfin.androidtv.ui.GridButton
 import org.jellyfin.androidtv.ui.browsing.CompositeClickedListener
 import org.jellyfin.androidtv.ui.browsing.CompositeSelectedListener
@@ -61,6 +70,8 @@ import org.jellyfin.sdk.model.api.LibraryChangedMessage
 import org.jellyfin.sdk.model.api.UserDataChangedMessage
 import org.koin.android.ext.android.inject
 import timber.log.Timber
+import java.time.Instant
+import java.util.UUID
 import kotlin.time.Duration.Companion.seconds
 
 class HomeRowsFragment : RowsSupportFragment(), AudioEventListener, View.OnKeyListener {
@@ -90,6 +101,11 @@ class HomeRowsFragment : RowsSupportFragment(), AudioEventListener, View.OnKeyLi
 		private set
 	// Keep a reference even after an empty row has been removed from the visible adapter.
 	private var watchRows: List<ListRow> = emptyList()
+	private var intelligenceRows: List<ListRow> = emptyList()
+	private var intelligenceJob: Job? = null
+	private var intelligenceRefresh: List<Instant?>? = null
+	private var intelligenceUser: UUID? = null
+	private var homeReady = false
 
 	// Special rows
 	private val notificationsRow by lazy { NotificationsHomeFragmentRow(lifecycleScope, notificationsRepository) }
@@ -167,6 +183,8 @@ class HomeRowsFragment : RowsSupportFragment(), AudioEventListener, View.OnKeyLi
 						if (previousRow != null) itemAdapter.setSiblingRow(previousRow)
 					}
 				}
+				homeReady = true
+				refreshIntelligence()
 			}
 		}
 
@@ -234,6 +252,8 @@ class HomeRowsFragment : RowsSupportFragment(), AudioEventListener, View.OnKeyLi
 			justLoaded = false
 		}
 
+		if (homeReady) refreshIntelligence()
+
 		// Update audio queue
 		Timber.i("Updating audio queue in HomeFragment (onResume)")
 		nowPlaying.update(requireContext(), adapter as MutableObjectAdapter<Row>)
@@ -269,7 +289,7 @@ class HomeRowsFragment : RowsSupportFragment(), AudioEventListener, View.OnKeyLi
 			watchRows.forEach { (it.adapter as ItemRowAdapter).refreshHomeRow() }
 			@Suppress("UNCHECKED_CAST")
 			val visibleRows = (adapter as MutableObjectAdapter<Row>).toList()
-			visibleRows.filterIsInstance<ListRow>().filterNot { it in watchRows }.forEach { row ->
+			visibleRows.filterIsInstance<ListRow>().filterNot { it in watchRows || it in intelligenceRows }.forEach { row ->
 				val rowAdapter = row.adapter as? ItemRowAdapter
 				if (force) rowAdapter?.Retrieve()
 				else rowAdapter?.ReRetrieveIfNeeded()
@@ -277,9 +297,59 @@ class HomeRowsFragment : RowsSupportFragment(), AudioEventListener, View.OnKeyLi
 		}
 	}
 
+	private fun refreshIntelligence() {
+		val userId = userRepository.currentUser.value?.id ?: return
+		val signature = listOf(dataRefreshService.lastPlayback, dataRefreshService.lastFavoriteUpdate, dataRefreshService.lastLibraryChange)
+		if (intelligenceUser == userId && intelligenceRefresh == signature) return
+		intelligenceJob?.cancel()
+		intelligenceUser = userId
+		intelligenceRefresh = signature
+		intelligenceJob = lifecycleScope.launch {
+			val discover = DiscoverRepository(api)
+			val results = DiscoverKind.entries.map { kind ->
+				async {
+					try {
+						withTimeoutOrNull(15_000L) {
+							discover.load(userId, kind, DiscoverSection.FOR_YOU, DiscoverMood.ACTION)
+						}
+					} catch (error: CancellationException) {
+						throw error
+					} catch (error: Exception) {
+						Timber.w(error, "REDVUE Intelligence Home recommendations unavailable")
+						null
+					}
+				}
+			}.map { it.await() }
+			if (userRepository.currentUser.value?.id != userId || !isAdded) return@launch
+			@Suppress("UNCHECKED_CAST")
+			val rowsAdapter = adapter as MutableObjectAdapter<Row>
+			intelligenceRows.forEach { rowsAdapter.remove(it) }
+			val presenter = CardPresenter(true, org.jellyfin.androidtv.constant.ImageType.POSTER, 132, false, redvuePosterInfo = true)
+			// Leave Continue Watching and Next Up intact. Insert only genuine personal matches.
+			val insertion = rowsAdapter.indexOfFirst { candidate ->
+				val row = candidate as? ListRow ?: return@indexOfFirst false
+				row.adapter is ItemRowAdapter && row !in watchRows
+			}.let { if (it < 0) rowsAdapter.size() else it }
+			intelligenceRows = results.mapIndexedNotNull { index, result ->
+				val items = result?.items?.filter { it.id in result.reasons }.orEmpty().take(18)
+				if (items.isEmpty()) null else {
+					val itemAdapter = ItemRowAdapter(requireContext(), items, presenter, rowsAdapter, true)
+					val header = if (index == 0) "Movies picked for you" else "Shows picked for you"
+					ListRow(HeaderItem(header), itemAdapter).also { row ->
+						itemAdapter.setRow(row)
+						itemAdapter.Retrieve()
+					}
+				}
+			}
+			// Insert in rank order (movies, then shows).
+			intelligenceRows.forEachIndexed { index, row -> rowsAdapter.add(insertion + index, row) }
+		}
+	}
+
 	private fun refreshCurrentItem() {
 		// Personal rows get a full authoritative refresh instead of a competing item update.
 		val adapter = currentRow?.adapter as? ItemRowAdapter ?: return
+		if (currentRow?.let { it in intelligenceRows } == true) return
 		if (currentRow?.let { it in watchRows } == true) {
 			adapter.refreshHomeRow()
 			return

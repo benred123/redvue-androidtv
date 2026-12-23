@@ -89,7 +89,9 @@ class MyLibraryFragment : Fragment() {
             val userId = user?.id
             if (userId != null) {
                 key(userId) {
-                    MyLibraryContent(userId, epoch, api) { item ->
+                    MyLibraryContent(userId, epoch, api, onRecommendations = {
+                        navigation.navigate(Destinations.favouriteRecommendations)
+                    }) { item ->
                         if (item.type == BaseItemKind.BOX_SET)
                             navigation.navigate(Destinations.collectionBrowser(item))
                         else navigation.navigate(Destinations.itemDetails(item.id))
@@ -109,6 +111,7 @@ private fun MyLibraryContent(
     userId: UUID,
     epoch: Int,
     api: ApiClient,
+    onRecommendations: () -> Unit,
     onOpen: (BaseItemDto) -> Unit,
 ) {
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
@@ -185,6 +188,9 @@ private fun MyLibraryContent(
                 else -> "${section.description} · $total"
             }
             Text(status, color = Color(0xFFBBBBBB), fontSize = 14.sp, modifier = Modifier.weight(1f))
+            Button(onClick = onRecommendations, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)) {
+                Text("Inspired by favourites")
+            }
             if (page > 0 || total > LIBRARY_PAGE_SIZE) {
                 Button(
                     onClick = { if (page > 0) page -= 1 },
