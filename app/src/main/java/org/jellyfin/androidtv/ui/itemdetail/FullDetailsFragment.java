@@ -353,7 +353,10 @@ public class FullDetailsFragment extends Fragment implements RecordingIndicatorV
 
     private static List<BaseItemKind> buttonTypeList = Arrays.asList(buttonTypes);
 
-    private void updateWatched() {
+    void updateWatched() {
+        if (mBaseItem != null && mDorPresenter != null && mDorPresenter.getViewHolder() != null) {
+            mDorPresenter.getViewHolder().updateCinemaPlayback(mBaseItem);
+        }
         if (mWatchedToggleButton != null && mBaseItem != null && mBaseItem.getUserData() != null) {
             mWatchedToggleButton.setActivated(mBaseItem.getUserData().getPlayed());
         }
@@ -422,7 +425,10 @@ public class FullDetailsFragment extends Fragment implements RecordingIndicatorV
 
             mDetailsOverviewRow = new MyDetailsOverviewRow(item);
 
-            String primaryImageUrl = imageHelper.getValue().getLogoImageUrl(mBaseItem, 600);
+            boolean cinema = item.getType() == BaseItemKind.MOVIE || item.getType() == BaseItemKind.SERIES || item.getType() == BaseItemKind.EPISODE;
+            String primaryImageUrl = cinema
+                    ? imageHelper.getValue().getPrimaryImageUrl(item, false, null, Utils.convertDpToPixel(requireContext(), 360))
+                    : imageHelper.getValue().getLogoImageUrl(mBaseItem, 600);
             if (primaryImageUrl == null) {
                 primaryImageUrl = imageHelper.getValue().getPrimaryImageUrl(mBaseItem, false, null, posterHeight);
             }
@@ -545,7 +551,7 @@ public class FullDetailsFragment extends Fragment implements RecordingIndicatorV
                 }
 
                 //Trailers
-                if (mBaseItem.getLocalTrailerCount() != null && mBaseItem.getLocalTrailerCount() > 1) {
+                if (mBaseItem.getLocalTrailerCount() != null && mBaseItem.getLocalTrailerCount() > 0) {
                     addItemRow(adapter, new ItemRowAdapter(requireContext(), new GetTrailersRequest(mBaseItem.getId()), new CardPresenter(), adapter), 4, getString(R.string.lbl_trailers));
                 }
 
@@ -766,6 +772,7 @@ public class FullDetailsFragment extends Fragment implements RecordingIndicatorV
     TextUnderButton moreButton;
     TextUnderButton playButton = null;
     TextUnderButton trailerButton = null;
+    TextUnderButton universeButton = null;
 
     private void addButtons(int buttonSize) {
         BaseItemDto baseItem = mBaseItem;
@@ -1062,6 +1069,9 @@ public class FullDetailsFragment extends Fragment implements RecordingIndicatorV
 
         }
 
+        universeButton = FullDetailsFragmentHelperKt.createUniverseButton(this, baseItem, buttonSize);
+        if (universeButton != null) mDetailsOverviewRow.addAction(universeButton);
+
         //Now, create a more button to show if needed
         moreButton = TextUnderButton.create(requireContext(), R.drawable.ic_more, buttonSize, 0, getString(R.string.lbl_other_options), new View.OnClickListener() {
             @Override
@@ -1129,6 +1139,7 @@ public class FullDetailsFragment extends Fragment implements RecordingIndicatorV
 
         List<TextUnderButton> actionsList = new ArrayList<>();
         // added in order of priority (should match res/menu/menu_details_more.xml)
+        if (universeButton != null) actionsList.add(universeButton);
         if (queueButton != null) actionsList.add(queueButton);
         if (trailerButton != null) actionsList.add(trailerButton);
         if (shuffleButton != null) actionsList.add(shuffleButton);

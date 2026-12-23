@@ -8,9 +8,11 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import org.jellyfin.androidtv.data.repository.ItemRepository
 import org.jellyfin.sdk.api.client.ApiClient
 import org.jellyfin.sdk.api.client.extensions.itemsApi
 import org.jellyfin.sdk.model.api.BaseItemDto
+import org.jellyfin.sdk.model.api.BaseItemKind
 import org.jellyfin.sdk.model.api.request.GetItemsRequest
 import timber.log.Timber
 import java.util.UUID
@@ -71,6 +73,19 @@ internal class FranchiseRepository(private val api: ApiClient) {
             Timber.w(error, "REDVUE collection progress refresh failed")
             previous.copy(progressStale = true)
         }
+    }
+
+    // Jellyfin is free to return IDs in a different order. Rebuild the queue
+    // from the requested sequence, and never launch a partial queue silently.
+    suspend fun marathonItems(userId: UUID, ids: List<UUID>): List<BaseItemDto> {
+        if (ids.isEmpty()) return emptyList()
+        val byId = withContext(Dispatchers.IO) {
+            api.itemsApi.getItems(GetItemsRequest(
+                userId = userId, ids = ids.toSet(), fields = ItemRepository.itemFields,
+                enableUserData = true, limit = ids.size,
+            )).content.items.filter { it.type == BaseItemKind.MOVIE }.associateBy { it.id }
+        }
+        return ids.mapNotNull(byId::get)
     }
 
     private suspend fun search(userId: UUID, term: String): FranchiseResult = requests.withPermit {

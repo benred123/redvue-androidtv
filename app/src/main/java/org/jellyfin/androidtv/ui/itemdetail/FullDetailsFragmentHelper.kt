@@ -9,6 +9,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.jellyfin.androidtv.R
+import org.jellyfin.androidtv.ui.TextUnderButton
+import org.jellyfin.androidtv.ui.franchises.matchingFranchises
 import org.jellyfin.androidtv.data.model.DataRefreshService
 import org.jellyfin.androidtv.data.repository.ItemMutationRepository
 import org.jellyfin.androidtv.data.repository.ItemRepository
@@ -96,10 +98,33 @@ fun FullDetailsFragment.showDetailsMenu(
 		item(getString(favoriteStringRes)) { toggleFavorite() }
 	}
 
+	if (universeButton?.isVisible == false) {
+		matchingFranchises(baseItemDto.type, baseItemDto.name, baseItemDto.productionYear).forEach { universe ->
+			item(universe.name) {
+				val navigation by inject<NavigationRepository>()
+				navigation.navigate(Destinations.franchise(universe.id))
+			}
+		}
+	}
+
 	if (goToSeriesButton?.isVisible == false) {
 		item(getString(R.string.lbl_goto_series)) { gotoSeries() }
 	}
 }.showIfNotEmpty()
+
+fun FullDetailsFragment.createUniverseButton(baseItem: BaseItemDto, buttonSize: Int): TextUnderButton? {
+	val matches = matchingFranchises(baseItem.type, baseItem.name, baseItem.productionYear)
+	if (matches.isEmpty()) return null
+	val navigation by inject<NavigationRepository>()
+	return TextUnderButton.create(requireContext(), R.drawable.ic_folder, buttonSize, 2, "Universes") { anchor ->
+		if (matches.size == 1) navigation.navigate(Destinations.franchise(matches.first().id))
+		else popupMenu(requireContext(), anchor) {
+			matches.forEach { universe ->
+				item(universe.name) { navigation.navigate(Destinations.franchise(universe.id)) }
+			}
+		}.showIfNotEmpty()
+	}
+}
 
 fun FullDetailsFragment.createFakeSeriesTimerBaseItemDto(timer: SeriesTimerInfoDto) = BaseItemDto(
 	id = requireNotNull(timer.id).toUUID(),
@@ -136,6 +161,7 @@ fun FullDetailsFragment.togglePlayed() {
 		)
 		mBaseItem = mBaseItem.copyWithUserData(userData)
 		mWatchedToggleButton.isActivated = userData.played
+		updateWatched()
 
 		// Adjust resume
 		mResumeButton?.apply {
