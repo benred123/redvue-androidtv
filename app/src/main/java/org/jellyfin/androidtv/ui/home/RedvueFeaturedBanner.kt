@@ -16,6 +16,8 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -34,6 +36,7 @@ import org.jellyfin.androidtv.data.repository.ItemRepository
 import org.jellyfin.androidtv.ui.base.Text
 import org.jellyfin.androidtv.ui.base.button.Button
 import org.jellyfin.androidtv.ui.base.button.ButtonDefaults
+import org.jellyfin.androidtv.ui.base.button.ButtonBase
 import org.jellyfin.androidtv.ui.navigation.Destinations
 import org.jellyfin.androidtv.ui.navigation.NavigationRepository
 import org.jellyfin.androidtv.ui.shared.toolbar.MainToolbar
@@ -100,9 +103,11 @@ internal fun RedvueCinemaHome(
             },
     ) {
         val media = slides.getOrNull(index)
-        // Keep room for a complete first landscape rail on ordinary 1080p layouts.
-        val available = maxHeight - 95.dp - 172.dp
-        val heroHeight = minOf(maxHeight * 0.46f, 310.dp, available)
+        // Reserve enough height for the native rail header as well as its cards.
+        // A slightly shorter hero still leaves space above the larger title logo.
+        val railReserve = if (maxHeight < 500.dp) 180.dp else 216.dp
+        val available = maxHeight - 95.dp - railReserve
+        val heroHeight = minOf(maxHeight * 0.40f, 310.dp, available)
         val showHero = media != null && heroHeight >= 170.dp && !deepBrowsing
         if (showHero && media != null) {
             val context = LocalContext.current
@@ -149,7 +154,7 @@ internal fun RedvueCinemaHome(
                         userId = userId,
                         index = index,
                         count = slides.size,
-                        compact = heroHeight < 225.dp,
+                        compact = heroHeight < 210.dp,
                         busy = busy,
                         onBusy = { busy = it },
                         onFocus = { heroFocused = it },
@@ -220,9 +225,9 @@ private fun CinemaHero(
     ) {
         Column(
             Modifier.fillMaxWidth(0.56f),
-            verticalArrangement = Arrangement.spacedBy(if (compact) 3.dp else 6.dp),
+            verticalArrangement = Arrangement.spacedBy(if (compact) 3.dp else 4.dp),
         ) {
-            CinemaTitle(media, api, if (compact) 53.dp else 83.dp)
+            CinemaTitle(media, api, if (compact) 65.dp else 96.dp)
             val metadata = cinemaMetadata(media)
             if (metadata.isNotBlank()) Text(metadata, color = Color(0xFFE0E0E0),
                 fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -231,7 +236,7 @@ private fun CinemaHero(
                     maxLines = if (compact) 1 else 2, overflow = TextOverflow.Ellipsis)
             }
         }
-        Spacer(Modifier.height(9.dp))
+        Spacer(Modifier.height(7.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Button(
                 colors = primaryColors,
@@ -295,8 +300,8 @@ private fun CinemaHero(
             ) { Text(if (favourite) "♥  Saved" else "♡  Favourite") }
             if (count > 1) {
                 Spacer(Modifier.weight(1f))
-                Button(colors = secondaryColors, onClick = { onMove(-1) }) { Text("‹  Prev") }
-                Button(colors = secondaryColors, onClick = { onMove(1) }, enabled = !busy) { Text("Next  ›") }
+                CinemaArrow(previous = true, busy = busy) { onMove(-1) }
+                CinemaArrow(previous = false, busy = busy) { onMove(1) }
             }
         }
         if (count > 1) {
@@ -312,18 +317,41 @@ private fun CinemaHero(
 }
 
 @Composable
+private fun CinemaArrow(previous: Boolean, busy: Boolean, onClick: () -> Unit) {
+    ButtonBase(
+        onClick = { if (!busy) onClick() },
+        modifier = Modifier.size(40.dp).semantics {
+            contentDescription = if (previous) "Previous featured title" else "Next featured title"
+        },
+        colors = ButtonDefaults.colors(
+            containerColor = Color(0x80303030),
+            contentColor = Color.White,
+            focusedContainerColor = Color.White,
+            focusedContentColor = CinemaBlack,
+        ),
+    ) {
+        Text(
+            if (previous) "‹" else "›",
+            modifier = Modifier.align(Alignment.Center),
+            fontSize = 27.sp,
+            fontWeight = FontWeight.Medium,
+        )
+    }
+}
+
+@Composable
 private fun CinemaTitle(media: BaseItemDto, api: ApiClient, height: Dp) {
     val logo = media.itemImages[ImageType.LOGO]
     var loaded by remember(media.id, logo) { mutableStateOf(false) }
     Box(Modifier.fillMaxWidth().height(height), contentAlignment = Alignment.CenterStart) {
         if (!loaded) Text(
-            media.name.orEmpty(), color = Color.White, fontSize = if (height < 60.dp) 24.sp else 34.sp,
+            media.name.orEmpty(), color = Color.White, fontSize = if (height < 75.dp) 27.sp else 38.sp,
             fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis,
         )
         if (logo != null) {
             val context = LocalContext.current
             val request = remember(api, logo, context) {
-                ImageRequest.Builder(context).data(logo.getUrl(api, maxWidth = 680)).build()
+                ImageRequest.Builder(context).data(logo.getUrl(api, maxWidth = 760)).build()
             }
             key(media.id, logo) {
                 AsyncImage(
