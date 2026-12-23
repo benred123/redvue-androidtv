@@ -12,6 +12,7 @@ import org.jellyfin.androidtv.ui.browsing.CollectionFragment
 import org.jellyfin.androidtv.ui.browsing.GenericFolderFragment
 import org.jellyfin.androidtv.ui.browsing.SuggestedMoviesFragment
 import org.jellyfin.androidtv.ui.home.HomeFragment
+import org.jellyfin.androidtv.ui.discover.DiscoverFragment
 import org.jellyfin.androidtv.ui.library.MyLibraryFragment
 import org.jellyfin.androidtv.ui.franchises.FranchiseCollectionsFragment
 import org.jellyfin.androidtv.ui.franchises.FranchiseDetailFragment
@@ -36,6 +37,7 @@ import java.util.UUID
 object Destinations {
 	// General
 	val home = fragmentDestination<HomeFragment>()
+	val discover = fragmentDestination<DiscoverFragment>()
 	val myLibrary = fragmentDestination<MyLibraryFragment>()
 	val franchiseCollections = fragmentDestination<FranchiseCollectionsFragment>()
 	fun franchise(id: String) = fragmentDestination<FranchiseDetailFragment> {

@@ -56,6 +56,7 @@ import org.koin.compose.viewmodel.koinActivityViewModel
 enum class MainToolbarActiveButton {
 	User,
 	Home,
+	Discover,
 	MyLibrary,
 	Collections,
 	Search,
@@ -159,6 +160,15 @@ private fun MainToolbar(
 						colors = if (activeButton == MainToolbarActiveButton.Home) activeButtonColors else ButtonDefaults.colors(),
 						contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
 						content = { Text(stringResource(R.string.lbl_home)) }
+					)
+					Button(
+						onClick = {
+							if (activeButton != MainToolbarActiveButton.Discover)
+								navigationRepository.navigate(Destinations.discover)
+						},
+						colors = if (activeButton == MainToolbarActiveButton.Discover) activeButtonColors else ButtonDefaults.colors(),
+						contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
+						content = { Text("Discover") },
 					)
 					Button(
 						onClick = {
