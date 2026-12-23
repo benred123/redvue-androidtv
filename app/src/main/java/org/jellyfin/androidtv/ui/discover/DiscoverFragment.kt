@@ -100,10 +100,12 @@ private fun DiscoverChip(text: String, selected: Boolean, onClick: () -> Unit, m
         modifier = modifier,
         onClick = onClick,
         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-        colors = if (selected) ButtonDefaults.colors(
-            containerColor = JellyfinTheme.colorScheme.buttonActive,
-            contentColor = JellyfinTheme.colorScheme.onButtonActive,
-        ) else ButtonDefaults.colors(),
+        colors = ButtonDefaults.colors(
+            containerColor = if (selected) JellyfinTheme.colorScheme.buttonActive else JellyfinTheme.colorScheme.button,
+            contentColor = if (selected) JellyfinTheme.colorScheme.onButtonActive else JellyfinTheme.colorScheme.onButton,
+            focusedContainerColor = Color(0xFFF4F4F4),
+            focusedContentColor = Color(0xFF101010),
+        ),
     ) { Text(text) }
 }
 
