@@ -77,6 +77,18 @@ fun FullDetailsFragment.showDetailsMenu(
 	baseItemDto: BaseItemDto,
 ) = popupMenu(requireContext(), view) {
 	// for each button check if it exists (not-null) and is invisible (overflow prevention)
+	if (mVersionsButton?.isVisible == false) {
+		item(getString(R.string.select_version)) { showVersionsMenu(view) }
+	}
+	if (mWatchedToggleButton?.isVisible == false) {
+		item(if (baseItemDto.userData?.played == true) "Mark unwatched" else "Mark watched") { togglePlayed() }
+	}
+	if (mPrevButton?.isVisible == false && mPrevItemId != null) {
+		item(getString(R.string.lbl_previous_episode)) {
+			val navigation by inject<NavigationRepository>()
+			mPrevItemId?.let { navigation.navigate(Destinations.itemDetails(it)) }
+		}
+	}
 	if (queueButton?.isVisible == false) {
 		item(getString(R.string.lbl_add_to_queue)) { addItemToQueue() }
 	}
@@ -109,6 +121,9 @@ fun FullDetailsFragment.showDetailsMenu(
 
 	if (goToSeriesButton?.isVisible == false) {
 		item(getString(R.string.lbl_goto_series)) { gotoSeries() }
+	}
+	if (deleteButton?.isVisible == false) {
+		item(getString(R.string.lbl_delete)) { deleteItem() }
 	}
 }.showIfNotEmpty()
 

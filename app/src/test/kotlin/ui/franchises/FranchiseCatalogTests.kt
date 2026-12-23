@@ -66,14 +66,6 @@ class FranchiseCatalogTests : FunSpec({
         matchingFranchises(BaseItemKind.SERIES, "Spider-Man 2", 2004) shouldBe emptyList()
         matchingFranchises(BaseItemKind.MOVIE, "Spider-Man 2", null) shouldBe emptyList()
     }
-    test("marathon keeps chosen film order, removes duplicates and excludes unknown progress from unwatched mode") {
-        val a = MarathonCandidate(UUID.randomUUID(), BaseItemKind.MOVIE, true)
-        val b = MarathonCandidate(UUID.randomUUID(), BaseItemKind.MOVIE, false)
-        val c = MarathonCandidate(UUID.randomUUID(), BaseItemKind.MOVIE, null)
-        val show = MarathonCandidate(UUID.randomUUID(), BaseItemKind.SERIES, null)
-        marathonIds(listOf(c, a, b, show, b), false) shouldBe listOf(c.id, a.id, b.id)
-        marathonIds(listOf(c, a, b, show, b), true) shouldBe listOf(b.id)
-    }
     test("catalogue search is account scoped, movie only and paginated") {
         val userId = UUID.randomUUID()
         val request = franchiseRequest(userId, "Harry Potter", 80)

@@ -404,16 +404,3 @@ internal val franchises = listOf(
 internal fun matchingFranchises(type: BaseItemKind?, title: String?, year: Int?): List<Franchise> =
     if (type != BaseItemKind.MOVIE) emptyList()
     else franchises.filter { franchise -> franchise.films.any { it.matches(title, year) } }
-
-// The input is already in the viewer's chosen franchise order. Unknown watch
-// state is not assumed to be unwatched; a full marathon includes all matches.
-internal data class MarathonCandidate(val id: UUID, val type: BaseItemKind?, val played: Boolean?)
-internal fun marathonIds(ordered: List<MarathonCandidate>, unwatchedOnly: Boolean): List<UUID> =
-    ordered.filter { it.type == BaseItemKind.MOVIE && (!unwatchedOnly || it.played == false) }
-        .map { it.id }.distinct()
-
-internal fun marathonQueue(ordered: List<BaseItemDto>, unwatchedOnly: Boolean): List<BaseItemDto> {
-    val ids = marathonIds(ordered.map { MarathonCandidate(it.id, it.type, it.userData?.played) }, unwatchedOnly)
-    val byId = ordered.associateBy { it.id }
-    return ids.mapNotNull(byId::get)
-}

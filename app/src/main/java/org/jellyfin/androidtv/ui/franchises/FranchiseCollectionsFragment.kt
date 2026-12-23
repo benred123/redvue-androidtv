@@ -1,8 +1,6 @@
 package org.jellyfin.androidtv.ui.franchises
 
-import android.app.AlertDialog
 import android.os.Bundle
-import android.widget.Toast
 import android.view.LayoutInflater
 import android.view.ViewGroup
 import androidx.compose.foundation.background
@@ -50,10 +48,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.fragment.app.Fragment
 import androidx.fragment.compose.content
-import androidx.lifecycle.lifecycleScope
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
 import coil3.compose.AsyncImage
 import org.jellyfin.androidtv.auth.repository.UserRepository
 import org.jellyfin.androidtv.data.repository.UserViewsRepository
@@ -63,7 +57,6 @@ import org.jellyfin.androidtv.ui.base.button.ButtonBase
 import org.jellyfin.androidtv.ui.base.button.ButtonDefaults
 import org.jellyfin.androidtv.ui.library.LibraryPoster
 import org.jellyfin.androidtv.ui.navigation.Destinations
-import org.jellyfin.androidtv.ui.playback.PlaybackLauncher
 import org.jellyfin.androidtv.ui.navigation.NavigationRepository
 import org.jellyfin.androidtv.ui.shared.toolbar.MainToolbar
 import org.jellyfin.androidtv.ui.shared.toolbar.MainToolbarActiveButton
@@ -76,7 +69,6 @@ import org.jellyfin.sdk.model.api.CollectionType
 import org.jellyfin.sdk.model.api.ImageType
 import org.koin.android.ext.android.inject
 import java.util.UUID
-import timber.log.Timber
 
 class FranchiseCollectionsFragment : Fragment() {
     private val api by inject<ApiClient>()
@@ -209,52 +201,6 @@ class FranchiseDetailFragment : Fragment() {
     private val navigation by inject<NavigationRepository>()
     private val repository by lazy { FranchiseRepository(api) }
     private val resumeEpoch = MutableStateFlow(0)
-    private val playbackLauncher by inject<PlaybackLauncher>()
-    private var marathonJob: Job? = null
-
-    private fun launchMarathon(userId: UUID, ordered: List<BaseItemDto>, storyOrder: Boolean, progressFresh: Boolean) {
-        if (marathonJob?.isActive == true || ordered.isEmpty()) return
-        val all = marathonQueue(ordered, false)
-        val unwatched = if (progressFresh) marathonQueue(ordered, true) else emptyList()
-        val unknown = all.count { it.userData?.played == null }
-        val order = if (storyOrder) "story order" else "release order"
-        val choices = buildList {
-            add("Play all ${all.size} films from the beginning" +
-                if (unknown > 0) " ($unknown unknown)" else "")
-            if (unwatched.isNotEmpty()) add("Play ${unwatched.size} confirmed unwatched films")
-        }.toTypedArray()
-        AlertDialog.Builder(requireContext())
-            .setTitle("Marathon · $order")
-            .setItems(choices) { _, index ->
-                if (marathonJob?.isActive != true && view != null && isAdded) {
-                    val queue = if (index == 0) all else unwatched
-                    Toast.makeText(requireContext(), "Preparing ${queue.size} films…", Toast.LENGTH_SHORT).show()
-                    marathonJob = viewLifecycleOwner.lifecycleScope.launch {
-                        try {
-                            val movies = repository.marathonItems(userId, queue.map { it.id })
-                            if (userRepository.currentUser.value?.id != userId) return@launch
-                            if (movies.size != queue.size || movies.isEmpty() ||
-                                (index != 0 && movies.any { it.userData?.played != false })) {
-                                Toast.makeText(requireContext(), "Catalogue or watch status changed. Refresh the collection.", Toast.LENGTH_LONG).show()
-                                return@launch
-                            }
-                            val startMs = if (index == 0) 0 else
-                                ((movies.first().userData?.playbackPositionTicks ?: 0L) / 10_000L)
-                                    .coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
-                            playbackLauncher.launch(requireContext(), movies, position = startMs)
-                        } catch (error: CancellationException) {
-                            throw error
-                        } catch (error: Exception) {
-                            Timber.w(error, "REDVUE marathon unavailable")
-                            Toast.makeText(requireContext(), "Couldn't prepare the marathon. Try Refresh.", Toast.LENGTH_LONG).show()
-                        }
-                    }
-                }
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
-    }
-
     override fun onResume() {
         super.onResume()
         resumeEpoch.value += 1
@@ -270,7 +216,6 @@ class FranchiseDetailFragment : Fragment() {
             if (userId != null && franchise != null) {
                 key(userId, franchise.id) {
                     FranchiseDetails(userId, franchise, repository, api, epoch,
-                        onMarathon = { movies, story, fresh -> launchMarathon(userId, movies, story, fresh) },
                         onOpen = { item -> navigation.navigate(Destinations.itemDetails(item.id)) },
                     )
                 }
@@ -290,7 +235,6 @@ private fun FranchiseDetails(
     repository: FranchiseRepository,
     api: ApiClient,
     resumeEpoch: Int,
-    onMarathon: (List<BaseItemDto>, Boolean, Boolean) -> Unit,
     onOpen: (BaseItemDto) -> Unit,
 ) {
     var refresh by remember { mutableIntStateOf(0) }
@@ -389,8 +333,6 @@ private fun FranchiseDetails(
             ) {
                 item(key = "universe-hero", span = { GridItemSpan(maxLineSpan) }) {
                     UniverseHero(franchise, ordered, nextUnwatched, api,
-                        canMarathon = !loading && result?.incomplete != true,
-                        onMarathon = { onMarathon(ordered, storyOrder, result?.progressStale != true) },
                         onOpen = onOpen,
                     )
                 }
@@ -409,8 +351,6 @@ private fun UniverseHero(
     ordered: List<BaseItemDto>,
     next: BaseItemDto?,
     api: ApiClient,
-    canMarathon: Boolean,
-    onMarathon: () -> Unit,
     onOpen: (BaseItemDto) -> Unit,
 ) {
     val feature = next ?: ordered.firstOrNull() ?: return
@@ -430,7 +370,7 @@ private fun UniverseHero(
         )))
         Column(Modifier.align(Alignment.CenterStart).fillMaxWidth(0.72f).padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(if (next != null) "NEXT IN YOUR MARATHON" else franchise.name,
+            Text(if (next != null) "NEXT UNWATCHED FILM" else franchise.name,
                 color = Color(0xFFFF747B), fontSize = 11.sp, fontWeight = FontWeight.Bold,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(feature.name.orEmpty(), color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold,
@@ -440,10 +380,6 @@ private fun UniverseHero(
             Text("${ordered.size} films$duration", color = Color(0xFFDDDDDD), fontSize = 12.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = { onOpen(feature) }) { Text(if (next != null) "Next film" else "View film") }
-                if (canMarathon) ButtonBase(onClick = onMarathon,
-                    colors = ButtonDefaults.colors(containerColor = Color(0xFFE50914))) {
-                    Text("Start marathon", modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp))
-                }
             }
         }
     }

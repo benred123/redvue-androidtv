@@ -109,7 +109,7 @@ public class FullDetailsFragment extends Fragment implements RecordingIndicatorV
     private int BUTTON_SIZE;
 
     TextUnderButton mResumeButton;
-    private TextUnderButton mVersionsButton;
+    TextUnderButton mVersionsButton;
     TextUnderButton mPrevButton;
     private TextUnderButton mRecordButton;
     private TextUnderButton mRecSeriesButton;
@@ -260,7 +260,7 @@ public class FullDetailsFragment extends Fragment implements RecordingIndicatorV
 
                             mBaseItem = item;
                             if (mResumeButton != null) {
-                                boolean resumeVisible = (mBaseItem.getType() == BaseItemKind.SERIES && !mBaseItem.getUserData().getPlayed()) || JavaCompat.getCanResume(mBaseItem);
+                                boolean resumeVisible = (mBaseItem.getType() == BaseItemKind.SERIES && mBaseItem.getUserData() != null && !mBaseItem.getUserData().getPlayed()) || JavaCompat.getCanResume(mBaseItem);
                                 mResumeButton.setVisibility(resumeVisible ? View.VISIBLE : View.GONE);
                                 if (JavaCompat.getCanResume(mBaseItem)) {
                                     mResumeButton.setLabel(getString(R.string.lbl_resume_from, TimeUtils.formatMillis((mBaseItem.getUserData().getPlaybackPositionTicks() / 10000) - getResumePreroll())));
@@ -302,7 +302,7 @@ public class FullDetailsFragment extends Fragment implements RecordingIndicatorV
             return keyProcessor.getValue().handleKey(keyCode, mCurrentItem, requireActivity());
         } else if ((keyCode == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE || keyCode == KeyEvent.KEYCODE_MEDIA_PLAY) && BaseItemExtensionsKt.canPlay(mBaseItem)) {
             //default play action
-            Long pos = mBaseItem.getUserData().getPlaybackPositionTicks() / 10000;
+            Long pos = mBaseItem.getUserData() == null ? 0L : mBaseItem.getUserData().getPlaybackPositionTicks() / 10000;
             play(mBaseItem, pos.intValue(), false);
             return true;
         }
@@ -746,7 +746,7 @@ public class FullDetailsFragment extends Fragment implements RecordingIndicatorV
         navigationRepository.getValue().navigate(Destinations.INSTANCE.itemDetails(mBaseItem.getSeriesId()));
     }
 
-    private void deleteItem() {
+    void deleteItem() {
         Timber.i("Showing item delete confirmation");
         new AlertDialog.Builder(requireContext())
                 .setTitle(getString(R.string.item_delete_confirm_title))
@@ -776,6 +776,20 @@ public class FullDetailsFragment extends Fragment implements RecordingIndicatorV
 
     private void addButtons(int buttonSize) {
         BaseItemDto baseItem = mBaseItem;
+        // Clear references from a previous item when the details view is rebuilt.
+        mVersionsButton = null;
+        mWatchedToggleButton = null;
+        favButton = null;
+        universeButton = null;
+        mPrevButton = null;
+        mPrevItemId = null;
+        goToSeriesButton = null;
+        trailerButton = null;
+        deleteButton = null;
+        shuffleButton = null;
+        queueButton = null;
+        playButton = null;
+        versions = null;
         String buttonLabel;
         if (baseItem.getType() == BaseItemKind.SERIES) {
             buttonLabel = getString(R.string.lbl_play_next_up);
@@ -796,7 +810,7 @@ public class FullDetailsFragment extends Fragment implements RecordingIndicatorV
         if (BaseItemExtensionsKt.canPlay(baseItem)) {
             mDetailsOverviewRow.addAction(mResumeButton);
             boolean isSeries = baseItem.getType() == BaseItemKind.SERIES;
-            boolean isStarted = baseItem.getUserData().getPlayedPercentage() != null && baseItem.getUserData().getPlayedPercentage() > 0;
+            boolean isStarted = baseItem.getUserData() != null && baseItem.getUserData().getPlayedPercentage() != null && baseItem.getUserData().getPlayedPercentage() > 0;
 
             playButton = TextUnderButton.create(requireContext(), R.drawable.ic_play, buttonSize, 2, getString(BaseItemExtensionsKt.isLiveTv(mBaseItem) ? R.string.lbl_tune_to_channel : Utils.getSafeValue(mBaseItem.isFolder(), false) ? R.string.lbl_play_all : R.string.lbl_play), new View.OnClickListener() {
                 @Override
@@ -855,12 +869,7 @@ public class FullDetailsFragment extends Fragment implements RecordingIndicatorV
             mVersionsButton = TextUnderButton.create(requireContext(), R.drawable.ic_guide, buttonSize, 0, getString(R.string.select_version), new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
-                    if (versions != null) {
-                        addVersionsMenu(v);
-                    } else {
-                        versions = new ArrayList<>(mBaseItem.getMediaSources());
-                        addVersionsMenu(v);
-                    }
+                    showVersionsMenu(v);
                 }
             });
             mDetailsOverviewRow.addAction(mVersionsButton);
@@ -1082,15 +1091,15 @@ public class FullDetailsFragment extends Fragment implements RecordingIndicatorV
 
         moreButton.setVisibility(View.GONE);
         mDetailsOverviewRow.addAction(moreButton);
-        if (mBaseItem.getType() != BaseItemKind.EPISODE)
-            showMoreButtonIfNeeded();  //Episodes check for previous and then call this above
+        // For episodes the previous-episode lookup may complete later and update this menu again.
+        showMoreButtonIfNeeded();
     }
 
     private void handleResumeButtonAndFocus(BaseItemDto nextUpEpisode) {
         boolean isSeries = mBaseItem.getType() == BaseItemKind.SERIES;
-        boolean isFinished = mBaseItem.getUserData().getPlayed();
-        boolean isStarted = mBaseItem.getUserData().getPlayedPercentage() != null && mBaseItem.getUserData().getPlayedPercentage() > 0;
-        if (!isStarted && nextUpEpisode != null) {
+        boolean isFinished = mBaseItem.getUserData() != null && mBaseItem.getUserData().getPlayed();
+        boolean isStarted = mBaseItem.getUserData() != null && mBaseItem.getUserData().getPlayedPercentage() != null && mBaseItem.getUserData().getPlayedPercentage() > 0;
+        if (!isStarted && nextUpEpisode != null && nextUpEpisode.getUserData() != null) {
             isStarted = nextUpEpisode.getUserData().getPlaybackPositionTicks() > 0;
         }
 
@@ -1102,6 +1111,13 @@ public class FullDetailsFragment extends Fragment implements RecordingIndicatorV
         } else {
             playButton.requestFocus();
         }
+    }
+
+    void showVersionsMenu(View v) {
+        if (versions == null && mBaseItem.getMediaSources() != null) {
+            versions = new ArrayList<>(mBaseItem.getMediaSources());
+        }
+        if (versions != null && !versions.isEmpty()) addVersionsMenu(v);
     }
 
     private void addVersionsMenu(View v) {
@@ -1122,7 +1138,8 @@ public class FullDetailsFragment extends Fragment implements RecordingIndicatorV
 
                     mBaseItem = item;
                     mDorPresenter.getViewHolder().setItem(mDetailsOverviewRow);
-                    if (mVersionsButton != null) mVersionsButton.requestFocus();
+                    if (mVersionsButton != null && ViewKt.isVisible(mVersionsButton)) mVersionsButton.requestFocus();
+                    else if (moreButton != null) moreButton.requestFocus();
                     return null;
                 });
                 return true;
@@ -1134,7 +1151,30 @@ public class FullDetailsFragment extends Fragment implements RecordingIndicatorV
 
     int collapsedOptions = 0;
 
+    private boolean isCinemaItem() {
+        return mBaseItem != null && (mBaseItem.getType() == BaseItemKind.MOVIE
+                || mBaseItem.getType() == BaseItemKind.SERIES || mBaseItem.getType() == BaseItemKind.EPISODE);
+    }
+
     void showMoreButtonIfNeeded() {
+        if (moreButton == null || mDetailsOverviewRow == null) return;
+        if (isCinemaItem()) {
+            // Keep playback, favourite and universe/series navigation on the main bar.
+            // Less common controls (and destructive actions) remain in Other options.
+            TextUnderButton[] secondary = {mVersionsButton, mWatchedToggleButton, trailerButton,
+                    shuffleButton, queueButton, deleteButton, mPrevButton};
+            collapsedOptions = 0;
+            for (TextUnderButton action : secondary) {
+                if (action == null) continue;
+                action.setVisibility(View.GONE);
+                if (action != mPrevButton || mPrevItemId != null) collapsedOptions++;
+            }
+            if (favButton != null) favButton.setVisibility(View.VISIBLE);
+            if (universeButton != null) universeButton.setVisibility(View.VISIBLE);
+            if (goToSeriesButton != null) goToSeriesButton.setVisibility(View.VISIBLE);
+            moreButton.setVisibility(collapsedOptions > 0 ? View.VISIBLE : View.GONE);
+            return;
+        }
         int visibleOptions = mDetailsOverviewRow.getVisibleActions();
 
         List<TextUnderButton> actionsList = new ArrayList<>();
