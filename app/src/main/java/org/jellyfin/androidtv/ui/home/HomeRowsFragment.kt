@@ -3,6 +3,9 @@ package org.jellyfin.androidtv.ui.home
 import android.os.Bundle
 import android.view.KeyEvent
 import android.view.View
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
 import androidx.leanback.app.RowsSupportFragment
 import androidx.leanback.widget.ListRow
 import androidx.leanback.widget.OnItemViewClickedListener
@@ -82,6 +85,9 @@ class HomeRowsFragment : RowsSupportFragment(), AudioEventListener, View.OnKeyLi
 	private var currentItem: BaseRowItem? = null
 	private var currentRow: ListRow? = null
 	private var justLoaded = true
+	// Observable selection used by the Cinema Home layout; row contents are unchanged.
+	internal var cinemaSelectedRow by mutableIntStateOf(0)
+		private set
 	// Keep a reference even after an empty row has been removed from the visible adapter.
 	private var watchRows: List<ListRow> = emptyList()
 
@@ -315,6 +321,7 @@ class HomeRowsFragment : RowsSupportFragment(), AudioEventListener, View.OnKeyLi
 			rowViewHolder: RowPresenter.ViewHolder?,
 			row: Row?,
 		) {
+			cinemaSelectedRow = selectedPosition.coerceAtLeast(0)
 			if (item !is BaseRowItem) {
 				currentItem = null
 				//fill in default background
